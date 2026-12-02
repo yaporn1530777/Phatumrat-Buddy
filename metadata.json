@@ -1,0 +1,6 @@
+{
+  "name": "Amphoe Buddy",
+  "description": "แพลตฟอร์มบริการประชาชนระดับอำเภออัจฉริยะ จองคิวล่วงหน้า ตรวจเอกสาร ครบทั้ง 4 กลุ่มงาน พร้อมผู้ช่วย AI และโหมดผู้สูงอายุ",
+  "requestFramePermissions": ["geolocation", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

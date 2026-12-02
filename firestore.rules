@@ -1,0 +1,516 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email == 'yaporn1530777@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    // Admins Registry (read own status only)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // 1. User Profiles & Isolated PII
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'accessibilityMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'role', 'accessibilityMode', 'createdAt', 'updatedAt'])
+        && data.uid is string && isValidId(data.uid) && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!data.keys().hasAny(['photoURL']) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.role in ['citizen', 'officer']
+        && data.accessibilityMode is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserContact(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'address', 'subdistrict', 'updatedAt'])
+        && data.uid is string && isValidId(data.uid) && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!data.keys().hasAny(['phone']) || (data.phone is string && data.phone.size() <= 30))
+        && (!data.keys().hasAny(['address']) || (data.address is string && data.address.size() <= 300))
+        && (!data.keys().hasAny(['subdistrict']) || (data.subdistrict is string && data.subdistrict.size() <= 100))
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && (incoming().role == 'citizen' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'accessibilityMode', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'contact' && (request.auth.uid == userId || isAdmin());
+        allow list: if false;
+        allow create: if isSignedIn() && isValidId(userId) && docId == 'contact' && request.auth.uid == userId
+          && isValidUserContact(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(userId) && docId == 'contact' && (request.auth.uid == userId || isAdmin())
+          && isValidUserContact(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'address', 'subdistrict', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // 2. Smart Queues & Pre-Verification
+    function isValidSmartQueue(data) {
+      return data.keys().hasAll(['userId', 'citizenName', 'ticketNumber', 'divisionId', 'serviceId', 'serviceName', 'branch', 'date', 'timeSlot', 'status', 'preVerifyStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'citizenName', 'ticketNumber', 'divisionId', 'serviceId', 'serviceName', 'branch', 'date', 'timeSlot', 'status', 'counterNumber', 'preVerifyStatus', 'uploadedDocNames', 'uploadedDocSummary', 'docPreviewDataUrl', 'officerNote', 'rated', 'createdAt', 'updatedAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.citizenName is string && data.citizenName.size() >= 1 && data.citizenName.size() <= 120
+        && data.ticketNumber is string && data.ticketNumber.size() >= 2 && data.ticketNumber.size() <= 20
+        && data.divisionId in ['registration', 'licensing', 'damrongdhama', 'local_admin', 'security_status']
+        && data.serviceId is string && data.serviceId.size() >= 1 && data.serviceId.size() <= 80
+        && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 160
+        && data.branch in ['district_office', 'amphoe_yim']
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.timeSlot is string && data.timeSlot.size() >= 5 && data.timeSlot.size() <= 30
+        && data.status in ['waiting', 'pre_checked', 'called', 'serving', 'completed', 'cancelled']
+        && (!data.keys().hasAny(['counterNumber']) || (data.counterNumber is string && data.counterNumber.size() <= 20))
+        && data.preVerifyStatus in ['pending', 'uploaded', 'approved', 'needs_fix']
+        && (!data.keys().hasAny(['uploadedDocNames']) || (data.uploadedDocNames is list && data.uploadedDocNames.size() <= 10 && (data.uploadedDocNames.size() == 0 || data.uploadedDocNames[0] is string)))
+        && (!data.keys().hasAny(['uploadedDocSummary']) || (data.uploadedDocSummary is string && data.uploadedDocSummary.size() <= 1500))
+        && (!data.keys().hasAny(['docPreviewDataUrl']) || (data.docPreviewDataUrl is string && data.docPreviewDataUrl.size() <= 180000))
+        && (!data.keys().hasAny(['officerNote']) || (data.officerNote is string && data.officerNote.size() <= 500))
+        && (!data.keys().hasAny(['rated']) || data.rated is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /queues/{queueId} {
+      allow get: if isSignedIn() && isValidId(queueId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() && isValidId(queueId)
+        && isValidSmartQueue(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'waiting'
+        && incoming().preVerifyStatus in ['pending', 'uploaded']
+        && (!incoming().keys().hasAny(['rated']) || incoming().rated == false)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(queueId)
+        && isValidSmartQueue(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid && (
+              (existing().status in ['waiting', 'pre_checked']
+                && incoming().status == existing().status
+                && incoming().preVerifyStatus == 'uploaded'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['preVerifyStatus', 'uploadedDocNames', 'uploadedDocSummary', 'docPreviewDataUrl', 'updatedAt'])) ||
+              (existing().status in ['waiting', 'pre_checked']
+                && incoming().status == 'cancelled'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+              (existing().status == 'completed'
+                && (!existing().keys().hasAny(['rated']) || existing().rated == false)
+                && incoming().rated == true
+                && incoming().diff(existing()).affectedKeys().hasOnly(['rated', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 3. Administrative Permits
+    function isValidPermit(data) {
+      return data.keys().hasAll(['userId', 'applicantName', 'permitCategory', 'requestType', 'subjectTitle', 'details', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'applicantName', 'permitCategory', 'requestType', 'subjectTitle', 'details', 'status', 'officerNote', 'createdAt', 'updatedAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 120
+        && data.permitCategory in ['firearm_p3_p4', 'hotel_service_pawn', 'antique_auction', 'fundraising_gambling_b', 'foundation_association']
+        && data.requestType in ['new', 'renew']
+        && data.subjectTitle is string && data.subjectTitle.size() >= 1 && data.subjectTitle.size() <= 160
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 1500
+        && data.status in ['submitted', 'document_check', 'field_inspection', 'approved', 'rejected']
+        && (!data.keys().hasAny(['officerNote']) || (data.officerNote is string && data.officerNote.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /permits/{permitId} {
+      allow get: if isSignedIn() && isValidId(permitId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() && isValidId(permitId)
+        && isValidPermit(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'submitted'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(permitId)
+        && isValidPermit(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid
+            && existing().status == 'submitted'
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['subjectTitle', 'details', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 4. Damrongdhama Complaints & Dispute Mediation
+    function isValidDamrongdhama(data) {
+      return data.keys().hasAll(['userId', 'reporterName', 'caseType', 'category', 'topic', 'description', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'reporterName', 'caseType', 'category', 'topic', 'description', 'gpsLat', 'gpsLng', 'locationText', 'evidenceDataUrl', 'status', 'timelineNote', 'createdAt', 'updatedAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 120
+        && data.caseType in ['complaint', 'mediation']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 160
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 2000
+        && (!data.keys().hasAny(['gpsLat']) || data.gpsLat is number)
+        && (!data.keys().hasAny(['gpsLng']) || data.gpsLng is number)
+        && (!data.keys().hasAny(['locationText']) || (data.locationText is string && data.locationText.size() <= 250))
+        && (!data.keys().hasAny(['evidenceDataUrl']) || (data.evidenceDataUrl is string && data.evidenceDataUrl.size() <= 180000))
+        && data.status in ['received', 'investigating', 'mediation_scheduled', 'resolved']
+        && (!data.keys().hasAny(['timelineNote']) || (data.timelineNote is string && data.timelineNote.size() <= 600))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /damrongdhama/{caseId} {
+      allow get: if isSignedIn() && isValidId(caseId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() && isValidId(caseId)
+        && isValidDamrongdhama(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'received'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(caseId)
+        && isValidDamrongdhama(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // 5. Disaster Reports & Relief
+    function isValidDisasterReport(data) {
+      return data.keys().hasAll(['userId', 'reporterName', 'disasterType', 'subdistrict', 'villageNo', 'affectedMembers', 'assistanceNeeded', 'description', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'reporterName', 'disasterType', 'subdistrict', 'villageNo', 'affectedMembers', 'assistanceNeeded', 'gpsLat', 'gpsLng', 'description', 'status', 'officerNote', 'createdAt', 'updatedAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 120
+        && data.disasterType in ['flood', 'fire', 'drought', 'storm']
+        && data.subdistrict is string && data.subdistrict.size() >= 1 && data.subdistrict.size() <= 100
+        && data.villageNo is string && data.villageNo.size() >= 1 && data.villageNo.size() <= 30
+        && data.affectedMembers is int && data.affectedMembers >= 1 && data.affectedMembers <= 1000
+        && data.assistanceNeeded in ['relief_bag', 'compensation', 'both']
+        && (!data.keys().hasAny(['gpsLat']) || data.gpsLat is number)
+        && (!data.keys().hasAny(['gpsLng']) || data.gpsLng is number)
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 1500
+        && data.status in ['reported', 'verifying', 'relief_dispatched', 'completed']
+        && (!data.keys().hasAny(['officerNote']) || (data.officerNote is string && data.officerNote.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /disasters/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() && isValidId(reportId)
+        && isValidDisasterReport(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'reported'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(reportId)
+        && isValidDisasterReport(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // 6. Anonymous Security Tips (Zero Reporter PII Stored)
+    function isValidSecurityTip(data) {
+      return data.keys().hasAll(['trackingCode', 'tipCategory', 'subdistrict', 'locationDetail', 'description', 'isAnonymous', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['trackingCode', 'tipCategory', 'subdistrict', 'locationDetail', 'description', 'isAnonymous', 'status', 'createdAt', 'updatedAt'])
+        && data.trackingCode is string && data.trackingCode.size() >= 4 && data.trackingCode.size() <= 30
+        && data.tipCategory in ['narcotics', 'crime', 'illegal_weapon', 'human_trafficking']
+        && data.subdistrict is string && data.subdistrict.size() >= 1 && data.subdistrict.size() <= 100
+        && data.locationDetail is string && data.locationDetail.size() >= 1 && data.locationDetail.size() <= 250
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 2000
+        && data.isAnonymous == true
+        && data.status in ['received', 'forwarded_security', 'closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /security_tips/{tipId} {
+      allow get: if isAdmin() && isValidId(tipId);
+      allow list: if isBootstrappedAdmin();
+      allow create: if isSignedIn() && isValidId(tipId)
+        && isValidSecurityTip(incoming())
+        && incoming().status == 'received'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(tipId)
+        && isValidSecurityTip(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 7. Personal Status & Ethnic / Migrant Services
+    function isValidStatusRequest(data) {
+      return data.keys().hasAll(['userId', 'applicantName', 'requestType', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'applicantName', 'requestType', 'referenceNo', 'destinationProvince', 'reason', 'status', 'officerNote', 'createdAt', 'updatedAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 120
+        && data.requestType in ['non_thai_id', 'travel_out_area', 'nationality_tracking']
+        && (!data.keys().hasAny(['referenceNo']) || (data.referenceNo is string && data.referenceNo.size() <= 60))
+        && (!data.keys().hasAny(['destinationProvince']) || (data.destinationProvince is string && data.destinationProvince.size() <= 100))
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 1000
+        && data.status in ['submitted', 'reviewing', 'approved', 'rejected']
+        && (!data.keys().hasAny(['officerNote']) || (data.officerNote is string && data.officerNote.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /status_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() && isValidId(requestId)
+        && isValidStatusRequest(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'submitted'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(requestId)
+        && isValidStatusRequest(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // 8. Document Expiry Reminders (60-day alert)
+    function isValidReminder(data) {
+      return data.keys().hasAll(['userId', 'docType', 'title', 'expiryDate', 'notifyBeforeDays', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'docType', 'title', 'referenceNo', 'expiryDate', 'notifyBeforeDays', 'createdAt', 'updatedAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.docType in ['national_id', 'firearm_license', 'business_license', 'other_permit']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (!data.keys().hasAny(['referenceNo']) || (data.referenceNo is string && data.referenceNo.size() <= 60))
+        && data.expiryDate is string && data.expiryDate.size() == 10 && data.expiryDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.notifyBeforeDays is int && data.notifyBeforeDays >= 1 && data.notifyBeforeDays <= 365
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /reminders/{reminderId} {
+      allow get: if isSignedIn() && isValidId(reminderId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() && isValidId(reminderId)
+        && isValidReminder(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(reminderId)
+        && isValidReminder(incoming())
+        && incoming().userId == existing().userId
+        && existing().userId == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['docType', 'title', 'referenceNo', 'expiryDate', 'notifyBeforeDays', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(reminderId) && existing().userId == request.auth.uid;
+    }
+
+    // 9. Counter Satisfaction Feedback
+    function isValidFeedback(data) {
+      return data.keys().hasAll(['userId', 'queueId', 'counterNumber', 'serviceName', 'rating', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'queueId', 'counterNumber', 'serviceName', 'rating', 'comment', 'createdAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.queueId is string && isValidId(data.queueId)
+        && data.counterNumber is string && data.counterNumber.size() >= 1 && data.counterNumber.size() <= 20
+        && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 160
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && (!data.keys().hasAny(['comment']) || (data.comment is string && data.comment.size() <= 800))
+        && data.createdAt is timestamp;
+    }
+
+    match /feedback/{feedbackId} {
+      allow get: if isSignedIn() && isValidId(feedbackId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() && isValidId(feedbackId)
+        && isValidFeedback(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/queues/$(incoming().queueId))
+        && get(/databases/$(database)/documents/queues/$(incoming().queueId)).data.userId == request.auth.uid
+        && get(/databases/$(database)/documents/queues/$(incoming().queueId)).data.status == 'completed';
+      allow update, delete: if false;
+    }
+
+    // 10. Home-Bound Mobile Unit Requests (Accessibility Mode)
+    function isValidMobileUnit(data) {
+      return data.keys().hasAll(['userId', 'patientName', 'conditionType', 'serviceNeeded', 'subdistrict', 'address', 'phone', 'preferredDate', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'patientName', 'conditionType', 'serviceNeeded', 'subdistrict', 'address', 'phone', 'preferredDate', 'status', 'officerNote', 'createdAt', 'updatedAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120
+        && data.conditionType in ['bedridden', 'elderly_80plus', 'disability']
+        && data.serviceNeeded is string && data.serviceNeeded.size() >= 1 && data.serviceNeeded.size() <= 160
+        && data.subdistrict is string && data.subdistrict.size() >= 1 && data.subdistrict.size() <= 100
+        && data.address is string && data.address.size() >= 1 && data.address.size() <= 300
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 30
+        && data.preferredDate is string && data.preferredDate.size() == 10 && data.preferredDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.status in ['requested', 'scheduled', 'dispatched', 'completed']
+        && (!data.keys().hasAny(['officerNote']) || (data.officerNote is string && data.officerNote.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /mobile_units/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() && isValidId(requestId)
+        && isValidMobileUnit(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'requested'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(requestId)
+        && isValidMobileUnit(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // 11. AI Assistant Saved Personal Checklists
+    function isValidChecklist(data) {
+      return data.keys().hasAll(['userId', 'title', 'question', 'items', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'title', 'question', 'items', 'createdAt', 'updatedAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.question is string && data.question.size() >= 1 && data.question.size() <= 500
+        && data.items is list && data.items.size() <= 20
+        && (data.items.size() == 0 || (data.items[0] is map && data.items[0].keys().hasAll(['id', 'label', 'checked']) && data.items[0].keys().hasOnly(['id', 'label', 'note', 'checked'])))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /checklists/{checklistId} {
+      allow get: if isSignedIn() && isValidId(checklistId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() && isValidId(checklistId)
+        && isValidChecklist(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(checklistId)
+        && isValidChecklist(incoming())
+        && incoming().userId == existing().userId
+        && existing().userId == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(checklistId) && existing().userId == request.auth.uid;
+    }
+
+    // 12. District Office Secretariat & General Administration
+    function isValidOfficeRequest(data) {
+      return data.keys().hasAll(['userId', 'applicantName', 'requestCategory', 'subject', 'details', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'applicantName', 'requestCategory', 'organizationName', 'subject', 'targetDate', 'phone', 'details', 'status', 'officerNote', 'createdAt', 'updatedAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 120
+        && data.requestCategory in ['official_letter', 'hall_booking', 'info_request', 'finance_coordination', 'general_coordination']
+        && (!data.keys().hasAny(['organizationName']) || (data.organizationName is string && data.organizationName.size() <= 160))
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 160
+        && (!data.keys().hasAny(['targetDate']) || (data.targetDate is string && data.targetDate.size() == 10 && data.targetDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!data.keys().hasAny(['phone']) || (data.phone is string && data.phone.size() <= 30))
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 1500
+        && data.status in ['submitted', 'in_review', 'approved', 'completed', 'rejected']
+        && (!data.keys().hasAny(['officerNote']) || (data.officerNote is string && data.officerNote.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /office_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() && isValidId(requestId)
+        && isValidOfficeRequest(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'submitted'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(requestId)
+        && isValidOfficeRequest(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid
+            && existing().status == 'submitted'
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['organizationName', 'subject', 'targetDate', 'phone', 'details', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+  }
+}

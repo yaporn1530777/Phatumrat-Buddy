@@ -1,0 +1,296 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Citizen or officer account profile and accessibility preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["citizen", "officer"] },
+        "accessibilityMode": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "accessibilityMode", "createdAt", "updatedAt"]
+    },
+    "UserPrivateContact": {
+      "title": "UserPrivateContact",
+      "description": "Isolated PII contact details for a user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 300 },
+        "subdistrict": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "SmartQueue": {
+      "title": "SmartQueue",
+      "description": "Smart queue appointment and pre-verification record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "citizenName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ticketNumber": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "divisionId": { "type": "string", "enum": ["registration", "licensing", "damrongdhama", "local_admin", "security_status"] },
+        "serviceId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "branch": { "type": "string", "enum": ["district_office", "amphoe_yim"] },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "timeSlot": { "type": "string", "minLength": 5, "maxLength": 30 },
+        "status": { "type": "string", "enum": ["waiting", "pre_checked", "called", "serving", "completed", "cancelled"] },
+        "counterNumber": { "type": "string", "maxLength": 20 },
+        "preVerifyStatus": { "type": "string", "enum": ["pending", "uploaded", "approved", "needs_fix"] },
+        "uploadedDocNames": { "type": "array" },
+        "uploadedDocSummary": { "type": "string", "maxLength": 1500 },
+        "docPreviewDataUrl": { "type": "string", "maxLength": 180000 },
+        "officerNote": { "type": "string", "maxLength": 500 },
+        "rated": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "citizenName", "ticketNumber", "divisionId", "serviceId", "serviceName", "branch", "date", "timeSlot", "status", "preVerifyStatus", "createdAt", "updatedAt"]
+    },
+    "AdministrativePermit": {
+      "title": "AdministrativePermit",
+      "description": "Online administrative license or permit application and renewal.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "permitCategory": { "type": "string", "enum": ["firearm_p3_p4", "hotel_service_pawn", "antique_auction", "fundraising_gambling_b", "foundation_association"] },
+        "requestType": { "type": "string", "enum": ["new", "renew"] },
+        "subjectTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["submitted", "document_check", "field_inspection", "approved", "rejected"] },
+        "officerNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "applicantName", "permitCategory", "requestType", "subjectTitle", "details", "status", "createdAt", "updatedAt"]
+    },
+    "DamrongdhamaCase": {
+      "title": "DamrongdhamaCase",
+      "description": "Complaint, grievance, or civil/criminal dispute mediation request.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "caseType": { "type": "string", "enum": ["complaint", "mediation"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "gpsLat": { "type": "number" },
+        "gpsLng": { "type": "number" },
+        "locationText": { "type": "string", "maxLength": 250 },
+        "evidenceDataUrl": { "type": "string", "maxLength": 180000 },
+        "status": { "type": "string", "enum": ["received", "investigating", "mediation_scheduled", "resolved"] },
+        "timelineNote": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "reporterName", "caseType", "category", "topic", "description", "status", "createdAt", "updatedAt"]
+    },
+    "DisasterReport": {
+      "title": "DisasterReport",
+      "description": "Public disaster alert and relief / compensation request.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "disasterType": { "type": "string", "enum": ["flood", "fire", "drought", "storm"] },
+        "subdistrict": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "villageNo": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "affectedMembers": { "type": "integer" },
+        "assistanceNeeded": { "type": "string", "enum": ["relief_bag", "compensation", "both"] },
+        "gpsLat": { "type": "number" },
+        "gpsLng": { "type": "number" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["reported", "verifying", "relief_dispatched", "completed"] },
+        "officerNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "reporterName", "disasterType", "subdistrict", "villageNo", "affectedMembers", "assistanceNeeded", "description", "status", "createdAt", "updatedAt"]
+    },
+    "SecurityTip": {
+      "title": "SecurityTip",
+      "description": "Anonymous narcotics and crime tip sent to district security officers with zero reporter PII stored.",
+      "type": "object",
+      "properties": {
+        "trackingCode": { "type": "string", "minLength": 4, "maxLength": 30 },
+        "tipCategory": { "type": "string", "enum": ["narcotics", "crime", "illegal_weapon", "human_trafficking"] },
+        "subdistrict": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "locationDetail": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "isAnonymous": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["received", "forwarded_security", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trackingCode", "tipCategory", "subdistrict", "locationDetail", "description", "isAnonymous", "status", "createdAt", "updatedAt"]
+    },
+    "PersonalStatusRequest": {
+      "title": "PersonalStatusRequest",
+      "description": "Ethnic group & migrant worker ID booking, travel permit, and nationality status request.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "requestType": { "type": "string", "enum": ["non_thai_id", "travel_out_area", "nationality_tracking"] },
+        "referenceNo": { "type": "string", "maxLength": 60 },
+        "destinationProvince": { "type": "string", "maxLength": 100 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["submitted", "reviewing", "approved", "rejected"] },
+        "officerNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "applicantName", "requestType", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "DocumentReminder": {
+      "title": "DocumentReminder",
+      "description": "Document expiration smart reminder (60 days prior alert).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "docType": { "type": "string", "enum": ["national_id", "firearm_license", "business_license", "other_permit"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "referenceNo": { "type": "string", "maxLength": 60 },
+        "expiryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "notifyBeforeDays": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "docType", "title", "expiryDate", "notifyBeforeDays", "createdAt", "updatedAt"]
+    },
+    "CounterFeedback": {
+      "title": "CounterFeedback",
+      "description": "Post-service satisfaction rating and feedback per service counter.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "queueId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "counterNumber": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "queueId", "counterNumber", "serviceName", "rating", "createdAt"]
+    },
+    "MobileUnitRequest": {
+      "title": "MobileUnitRequest",
+      "description": "Home-bound mobile civic service booking for elderly or bedridden citizens.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "conditionType": { "type": "string", "enum": ["bedridden", "elderly_80plus", "disability"] },
+        "serviceNeeded": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subdistrict": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "address": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 30 },
+        "preferredDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "status": { "type": "string", "enum": ["requested", "scheduled", "dispatched", "completed"] },
+        "officerNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "patientName", "conditionType", "serviceNeeded", "subdistrict", "address", "phone", "preferredDate", "status", "createdAt", "updatedAt"]
+    },
+    "SavedChecklist": {
+      "title": "SavedChecklist",
+      "description": "Personal document checklist generated by the AI Smart Assistant.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "question": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "items": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "question", "items", "createdAt", "updatedAt"]
+    },
+    "OfficeRequest": {
+      "title": "OfficeRequest",
+      "description": "District office secretariat, correspondence, hall booking, official information, and finance coordination request.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "requestCategory": { "type": "string", "enum": ["official_letter", "hall_booking", "info_request", "finance_coordination", "general_coordination"] },
+        "organizationName": { "type": "string", "maxLength": 160 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "targetDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "phone": { "type": "string", "maxLength": 30 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["submitted", "in_review", "approved", "completed", "rejected"] },
+        "officerNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "applicantName", "requestCategory", "subject", "details", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and accessibility settings."
+    },
+    "/users/{userId}/private/contact": {
+      "schema": { "$ref": "#/entities/UserPrivateContact" },
+      "description": "Isolated PII contact information."
+    },
+    "/queues/{queueId}": {
+      "schema": { "$ref": "#/entities/SmartQueue" },
+      "description": "Smart queue reservations and document pre-verification."
+    },
+    "/permits/{permitId}": {
+      "schema": { "$ref": "#/entities/AdministrativePermit" },
+      "description": "Online administrative permit requests."
+    },
+    "/damrongdhama/{caseId}": {
+      "schema": { "$ref": "#/entities/DamrongdhamaCase" },
+      "description": "Damrongdhama complaints and dispute mediation requests."
+    },
+    "/disasters/{reportId}": {
+      "schema": { "$ref": "#/entities/DisasterReport" },
+      "description": "Disaster relief and compensation requests."
+    },
+    "/security_tips/{tipId}": {
+      "schema": { "$ref": "#/entities/SecurityTip" },
+      "description": "Anonymous security and narcotics tips."
+    },
+    "/status_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PersonalStatusRequest" },
+      "description": "Non-Thai ID, travel permit, and nationality status requests."
+    },
+    "/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/DocumentReminder" },
+      "description": "60-day expiry smart reminders."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/CounterFeedback" },
+      "description": "Service counter satisfaction ratings."
+    },
+    "/mobile_units/{requestId}": {
+      "schema": { "$ref": "#/entities/MobileUnitRequest" },
+      "description": "Home-bound mobile unit service bookings."
+    },
+    "/checklists/{checklistId}": {
+      "schema": { "$ref": "#/entities/SavedChecklist" },
+      "description": "AI Smart Assistant personalized checklists."
+    },
+    "/office_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/OfficeRequest" },
+      "description": "District office secretariat, correspondence, hall booking, and general administration requests."
+    }
+  }
+}
