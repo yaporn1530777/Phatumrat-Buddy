@@ -119,9 +119,8 @@ app.post('/api/assistant', async (req, res) => {
 - district_office (งานสำนักงานอำเภอ: สารบรรณ ขอใช้หอประชุม ข้อมูลข่าวสาร เสมียนตราและการเงิน)
 และสร้าง checklist เอกสารและขั้นตอนที่ประชาชนต้องเตรียมให้ครบถ้วนเป็นรายข้อ (4-8 ข้อ)`;
 
-    const requestConfig = {
+    const requestConfigBase = {
       systemInstruction,
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -171,10 +170,11 @@ app.post('/api/assistant', async (req, res) => {
       },
     };
 
-    const attempts: Array<{ model: string; delayMs: number }> = [
-      { model: PRIMARY_MODEL, delayMs: 0 },
-      { model: FALLBACK_MODEL, delayMs: 250 },
-      { model: FALLBACK_MODEL, delayMs: 700 },
+    const attempts: Array<{ model: string; thinkingLevel: ThinkingLevel; delayMs: number }> = [
+      { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
+      { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 600 },
+      { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.LOW, delayMs: 1400 },
+      { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 2200 },
     ];
 
     let lastErr: unknown = null;
@@ -182,18 +182,26 @@ app.post('/api/assistant', async (req, res) => {
 
     for (const attempt of attempts) {
       if (attempt.delayMs > 0) {
-        await sleep(attempt.delayMs);
+        const jitter = Math.floor(Math.random() * 250);
+        await sleep(attempt.delayMs + jitter);
       }
       try {
         const response = await withTimeout(
           ai.models.generateContent({
             model: attempt.model,
             contents: question,
-            config: requestConfig,
+            config: {
+              ...requestConfigBase,
+              thinkingConfig: { thinkingLevel: attempt.thinkingLevel },
+            },
           }),
-          14000
+          15000
         );
-        rawText = (response.text ?? '{}').trim();
+        const text = (response.text ?? '').trim();
+        if (!text) {
+          throw new Error('Empty response from Gemini model');
+        }
+        rawText = text;
         lastErr = null;
         break;
       } catch (err: unknown) {

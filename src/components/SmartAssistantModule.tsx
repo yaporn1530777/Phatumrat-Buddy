@@ -78,7 +78,7 @@ export const SmartAssistantModule: React.FC<SmartAssistantModuleProps> = ({
     setCanRetry(false);
     setSaveSuccess(null);
 
-    try {
+    const callAssistantOnce = async () => {
       const res = await fetch('/api/assistant', {
         method: 'POST',
         credentials: 'same-origin',
@@ -94,23 +94,48 @@ export const SmartAssistantModule: React.FC<SmartAssistantModuleProps> = ({
       try {
         data = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : null;
       } catch {
-        setCanRetry(true);
-        setError(
-          'เซิร์ฟเวอร์ผู้ช่วย AI ตอบกลับผิดรูปแบบชั่วคราว (อาจอยู่ระหว่างรีเฟรชหรือหมดเวลาเชื่อมต่อ) กรุณากด "ลองใหม่อีกครั้ง" ครับ'
-        );
-        return;
+        return {
+          ok: false as const,
+          retryable: true,
+          status: res.status || 502,
+          errorMessage:
+            'เซิร์ฟเวอร์ผู้ช่วย AI ตอบกลับผิดรูปแบบชั่วคราว (อาจอยู่ระหว่างรีเฟรชหรือหมดเวลาเชื่อมต่อ) กรุณากด "ลองใหม่อีกครั้ง" ครับ',
+        };
       }
 
       if (!res.ok || !data) {
-        setCanRetry(Boolean(data?.retryable) || res.status >= 500 || res.status === 429);
+        const retryable = Boolean(data?.retryable) || res.status >= 500 || res.status === 429;
         const errMsg =
           typeof data?.error === 'string' && data.error
             ? data.error
             : 'เกิดข้อผิดพลาดในการวิเคราะห์เคส';
-        throw new Error(errMsg);
+        return {
+          ok: false as const,
+          retryable,
+          status: res.status,
+          errorMessage: errMsg,
+        };
       }
 
-      const typedData = data as unknown as SmartAssistantResponse;
+      return {
+        ok: true as const,
+        data: data as unknown as SmartAssistantResponse,
+      };
+    };
+
+    try {
+      let attemptResult = await callAssistantOnce();
+      if (!attemptResult.ok && attemptResult.retryable && attemptResult.status !== 429) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        attemptResult = await callAssistantOnce();
+      }
+
+      if (!attemptResult.ok) {
+        setCanRetry(attemptResult.retryable);
+        throw new Error(attemptResult.errorMessage);
+      }
+
+      const typedData = attemptResult.data;
       setResult(typedData);
       const items: ChecklistItem[] = (typedData.checklist || []).slice(0, 20).map(
         (
@@ -249,8 +274,12 @@ export const SmartAssistantModule: React.FC<SmartAssistantModuleProps> = ({
     }
   };
 
+  const safeDivisionId: DivisionId =
+    result && DIVISIONS.some((d) => d.id === result.recommendedDivision)
+      ? result.recommendedDivision
+      : 'registration';
   const divisionInfo = result
-    ? DIVISIONS.find((d) => d.id === result.recommendedDivision)
+    ? DIVISIONS.find((d) => d.id === safeDivisionId) || null
     : null;
 
   return (
@@ -430,7 +459,7 @@ export const SmartAssistantModule: React.FC<SmartAssistantModuleProps> = ({
             <div className="pt-2">
               <button
                 type="button"
-                onClick={() => onNavigateToDivision(result.recommendedDivision)}
+                onClick={() => onNavigateToDivision(safeDivisionId)}
                 className="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-900 text-white text-sm font-medium rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <span>ไปที่บริการ: {result.recommendedServiceName}</span>
@@ -453,14 +482,14 @@ export const SmartAssistantModule: React.FC<SmartAssistantModuleProps> = ({
         {!user ? (
           <div className="py-8 text-center space-y-3">
             <p className="text-sm text-slate-600">
-              เข้าสู่ระบบด้วยบัญชี Google เพื่อบันทึกและซิงค์รายการเตรียมเอกสารของคุณ
+              เข้าสู่ระบบหรือลงทะเบียน เพื่อบันทึกและซิงค์รายการเตรียมเอกสารของคุณ
             </p>
             <button
               type="button"
               onClick={onRequestSignIn}
               className="px-4 py-2 bg-blue-900 text-white text-sm font-medium rounded-lg hover:bg-blue-800 cursor-pointer"
             >
-              เข้าสู่ระบบ Google
+              เข้าสู่ระบบ / ลงทะเบียน
             </button>
           </div>
         ) : savedChecklists.length === 0 ? (
