@@ -56,6 +56,19 @@
       },
       "required": ["userId", "citizenName", "ticketNumber", "divisionId", "serviceId", "serviceName", "branch", "date", "timeSlot", "status", "preVerifyStatus", "createdAt", "updatedAt"]
     },
+    "QueueCounter": {
+      "title": "QueueCounter",
+      "description": "Atomic per-branch, per-counter, per-date sequential ticket number generator (zero PII).",
+      "type": "object",
+      "properties": {
+        "branch": { "type": "string", "enum": ["district_office", "municipality_pathumrat", "amphoe_yim"] },
+        "counterCode": { "type": "string", "minLength": 1, "maxLength": 10, "pattern": "^[a-zA-Z0-9]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "lastSeq": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branch", "counterCode", "date", "lastSeq", "updatedAt"]
+    },
     "AdministrativePermit": {
       "title": "AdministrativePermit",
       "description": "Online administrative license or permit application and renewal.",
@@ -251,6 +264,10 @@
     "/queues/{queueId}": {
       "schema": { "$ref": "#/entities/SmartQueue" },
       "description": "Smart queue reservations and document pre-verification."
+    },
+    "/queue_counters/{counterKey}": {
+      "schema": { "$ref": "#/entities/QueueCounter" },
+      "description": "Atomic sequential queue ticket counters per branch, counter number, and date."
     },
     "/permits/{permitId}": {
       "schema": { "$ref": "#/entities/AdministrativePermit" },

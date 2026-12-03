@@ -1258,7 +1258,7 @@ export default function App() {
                 : 'ที่ว่าการอำเภอปทุมรัตต์';
               void unlockQueueAudio();
               void triggerQueueCallAlert({
-                ticketNumber: target?.ticketNumber || 'A101',
+                ticketNumber: target?.ticketNumber || '1-001',
                 counterNumber: target?.counterNumber || 'ช่องหมายเลข 1',
                 branchName,
                 soundEnabled: true,

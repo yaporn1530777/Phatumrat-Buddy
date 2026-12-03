@@ -113,7 +113,7 @@ service cloud.firestore {
       }
     }
 
-    // 2. Smart Queues & Pre-Verification
+    // 2. Smart Queues & Atomic Counter Sequencing
     function isValidSmartQueue(data) {
       return data.keys().hasAll(['userId', 'citizenName', 'ticketNumber', 'divisionId', 'serviceId', 'serviceName', 'branch', 'date', 'timeSlot', 'status', 'preVerifyStatus', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['userId', 'citizenName', 'ticketNumber', 'divisionId', 'serviceId', 'serviceName', 'branch', 'date', 'timeSlot', 'status', 'counterNumber', 'preVerifyStatus', 'uploadedDocNames', 'uploadedDocSummary', 'docPreviewDataUrl', 'officerNote', 'rated', 'createdAt', 'updatedAt'])
@@ -170,6 +170,39 @@ service cloud.firestore {
                 && incoming().rated == true
                 && incoming().diff(existing()).affectedKeys().hasOnly(['rated', 'updatedAt']))
             )
+          )
+        );
+      allow delete: if false;
+    }
+
+    function isValidQueueCounter(data) {
+      return data.keys().hasAll(['branch', 'counterCode', 'date', 'lastSeq', 'updatedAt'])
+        && data.keys().hasOnly(['branch', 'counterCode', 'date', 'lastSeq', 'updatedAt'])
+        && data.branch in ['district_office', 'municipality_pathumrat', 'amphoe_yim']
+        && data.counterCode is string && data.counterCode.size() >= 1 && data.counterCode.size() <= 10 && data.counterCode.matches('^[a-zA-Z0-9]+$')
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.lastSeq is int && data.lastSeq >= 1 && data.lastSeq <= 99999
+        && data.updatedAt is timestamp;
+    }
+
+    match /queue_counters/{counterKey} {
+      allow get: if isSignedIn() && isValidId(counterKey);
+      allow list: if isBootstrappedAdmin();
+      allow create: if isSignedIn() && isValidId(counterKey)
+        && isValidQueueCounter(incoming())
+        && incoming().lastSeq == 1
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(counterKey)
+        && isValidQueueCounter(incoming())
+        && incoming().branch == existing().branch
+        && incoming().counterCode == existing().counterCode
+        && incoming().date == existing().date
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            incoming().lastSeq == existing().lastSeq + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeq', 'updatedAt'])
           )
         );
       allow delete: if false;

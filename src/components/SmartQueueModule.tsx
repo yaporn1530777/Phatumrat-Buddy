@@ -13,7 +13,15 @@ import {
   Ticket,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
-import { collection, doc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDoc,
+  runTransaction,
+  setDoc,
+  updateDoc,
+  serverTimestamp,
+} from 'firebase/firestore';
 import {
   BRANCH_OPTIONS,
   CIVIC_SERVICES,
@@ -51,6 +59,19 @@ const STATUS_LABELS: Record<SmartQueueRecord['status'], string> = {
 
 const ID_CARD_SUBGROUP = 'บัตรประจำตัวประชาชน';
 const ID_CARD_COUNTERS: readonly string[] = ['ช่องหมายเลข 1'];
+
+function extractCounterCode(counterLabel: string, fallbackPrefix: string): string {
+  const digitsMatch = counterLabel.match(/\d+/);
+  if (digitsMatch) {
+    return digitsMatch[0];
+  }
+  const cleanPrefix = fallbackPrefix.replace(/[^a-zA-Z0-9]/g, '');
+  return cleanPrefix || '1';
+}
+
+function formatCounterTicket(counterCode: string, seq: number): string {
+  return `${counterCode}-${String(seq).padStart(3, '0')}`;
+}
 
 export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
   user,
@@ -116,9 +137,12 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
     [isIdCardService, selectedBranch]
   );
 
+  const manualCounterSelectedRef = React.useRef(false);
+
   const syncServiceSelection = (nextServiceId: string) => {
     const matched = availableServices.find((s) => s.id === nextServiceId) || availableServices[0];
     setSelectedServiceId(matched.id);
+    manualCounterSelectedRef.current = false;
     if (matched.subGroup === ID_CARD_SUBGROUP) {
       setBranch('district_office');
       setSelectedCounter(ID_CARD_COUNTERS[0]);
@@ -151,6 +175,7 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
       return;
     }
     setBranch(nextBranch);
+    manualCounterSelectedRef.current = false;
     const target = BRANCH_OPTIONS.find((b) => b.id === nextBranch);
     if (target?.allowedCounters && target.allowedCounters.length > 0) {
       const existingCount = queues.filter(
@@ -171,12 +196,65 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [counterLastSeq, setCounterLastSeq] = useState<Record<string, number>>({});
+  const [counterSeqLoaded, setCounterSeqLoaded] = useState(false);
 
   // Rating modal/inline state
   const [ratingQueueId, setRatingQueueId] = useState<string | null>(null);
   const [ratingValue, setRatingValue] = useState<number>(5);
   const [ratingComment, setRatingComment] = useState<string>('');
   const [ratingSubmitting, setRatingSubmitting] = useState(false);
+
+  // Load current counter sequences for the selected branch & date so UI and auto-balancing stay accurate
+  useEffect(() => {
+    let cancelled = false;
+    const effectiveBranch = isIdCardService ? 'district_office' : selectedBranch.id;
+
+    if (!user || !date || activeAllowedCounters.length === 0) {
+      setCounterLastSeq({});
+      setCounterSeqLoaded(false);
+      return;
+    }
+
+    const loadCounters = async () => {
+      try {
+        const entries = await Promise.all(
+          activeAllowedCounters.map(async (counterLabel) => {
+            const code = extractCounterCode(counterLabel, selectedService.counterPrefix);
+            const key = `${date}__${effectiveBranch}__${code}`;
+            const snap = await getDoc(doc(db, 'queue_counters', key));
+            const seq = snap.exists() ? Number(snap.data()?.lastSeq || 0) : 0;
+            return [counterLabel, Number.isFinite(seq) ? seq : 0] as const;
+          })
+        );
+        if (cancelled) return;
+
+        const nextMap: Record<string, number> = {};
+        for (const [label, seq] of entries) {
+          nextMap[label] = seq;
+        }
+        setCounterLastSeq(nextMap);
+        setCounterSeqLoaded(true);
+
+        if (!manualCounterSelectedRef.current && activeAllowedCounters.length > 1) {
+          const leastBusy = activeAllowedCounters.reduce((best, candidate) =>
+            (nextMap[candidate] ?? 0) < (nextMap[best] ?? 0) ? candidate : best
+          );
+          setSelectedCounter(leastBusy);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setCounterSeqLoaded(false);
+          console.warn('Could not load queue counter preview:', err);
+        }
+      }
+    };
+
+    void loadCounters();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, date, isIdCardService, selectedBranch.id, activeAllowedCounters, selectedService.counterPrefix]);
 
   const handleBookQueue = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -189,32 +267,7 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
     setErrorMsg(null);
     setFeedbackMsg(null);
 
-    const randomNum = Math.floor(100 + Math.random() * 900);
-    const ticketNumber = `${selectedService.counterPrefix}${randomNum}`;
-
     const effectiveBranch = isIdCardService ? 'district_office' : selectedBranch.id;
-
-    const payload: Record<string, unknown> = {
-      userId: user.uid,
-      citizenName: (
-        user.displayName ||
-        (!isPhoneCitizenEmail(user.email) ? user.email : '') ||
-        'ผู้รับบริการ'
-      ).slice(0, 120),
-      ticketNumber,
-      divisionId: selectedService.divisionId,
-      serviceId: selectedService.id,
-      serviceName: selectedService.name.slice(0, 160),
-      branch: effectiveBranch,
-      date,
-      timeSlot,
-      status: 'waiting',
-      preVerifyStatus: 'pending',
-      rated: false,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-
     const assignedCounter =
       activeAllowedCounters.length > 0
         ? (activeAllowedCounters.includes(selectedCounter)
@@ -223,12 +276,76 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
           ).slice(0, 20)
         : '';
 
-    if (assignedCounter) {
-      payload.counterNumber = assignedCounter;
-    }
+    const counterCode = extractCounterCode(
+      assignedCounter || '1',
+      selectedService.counterPrefix
+    );
+    const counterKey = `${date}__${effectiveBranch}__${counterCode}`;
 
     try {
-      await setDoc(doc(collection(db, 'queues')), payload);
+      const { ticketNumber, nextSeq } = await runTransaction(db, async (tx) => {
+        const counterRef = doc(db, 'queue_counters', counterKey);
+        const queueRef = doc(collection(db, 'queues'));
+
+        const counterSnap = await tx.get(counterRef);
+        const prevSeq = counterSnap.exists()
+          ? Number(counterSnap.data()?.lastSeq || 0)
+          : 0;
+        const issuedSeq = prevSeq + 1;
+        const issuedTicket = formatCounterTicket(counterCode, issuedSeq);
+
+        if (!counterSnap.exists()) {
+          tx.set(counterRef, {
+            branch: effectiveBranch,
+            counterCode,
+            date,
+            lastSeq: 1,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.update(counterRef, {
+            lastSeq: issuedSeq,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const payload: Record<string, unknown> = {
+          userId: user.uid,
+          citizenName: (
+            user.displayName ||
+            (!isPhoneCitizenEmail(user.email) ? user.email : '') ||
+            'ผู้รับบริการ'
+          ).slice(0, 120),
+          ticketNumber: issuedTicket,
+          divisionId: selectedService.divisionId,
+          serviceId: selectedService.id,
+          serviceName: selectedService.name.slice(0, 160),
+          branch: effectiveBranch,
+          date,
+          timeSlot,
+          status: 'waiting',
+          preVerifyStatus: 'pending',
+          rated: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+
+        if (assignedCounter) {
+          payload.counterNumber = assignedCounter;
+        }
+
+        tx.set(queueRef, payload);
+        return { ticketNumber: issuedTicket, nextSeq: issuedSeq };
+      });
+
+      const updatedCounts = {
+        ...counterLastSeq,
+        ...(assignedCounter ? { [assignedCounter]: nextSeq } : {}),
+      };
+      setCounterLastSeq(updatedCounts);
+      setCounterSeqLoaded(true);
+      manualCounterSelectedRef.current = false;
+
       const counterSuffix = assignedCounter ? ` · ${assignedCounter}` : '';
       setFeedbackMsg(
         `จองคิวสำเร็จ! หมายเลขคิวของคุณคือ ${ticketNumber} (${selectedBranch.name}${counterSuffix})`
@@ -240,15 +357,15 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
           `จองคิวสำเร็จ หมายเลขคิว ${spokenTicket} ${selectedBranch.name} ${spokenCounter} วันที่ ${formatIsoToDayFirst(date)} เวลา ${timeSlot}`
         );
       }
-      if (activeAllowedCounters.length > 0) {
-        const nextCount =
-          queues.filter((q) => q.branch === effectiveBranch && q.status !== 'cancelled').length +
-          1;
-        setSelectedCounter(activeAllowedCounters[nextCount % activeAllowedCounters.length]);
+      if (activeAllowedCounters.length > 1) {
+        const leastBusy = activeAllowedCounters.reduce((best, candidate) =>
+          (updatedCounts[candidate] ?? 0) < (updatedCounts[best] ?? 0) ? candidate : best
+        );
+        setSelectedCounter(leastBusy);
       }
     } catch (err) {
       setErrorMsg('ไม่สามารถออกบัตรคิวได้ กรุณาลองใหม่อีกครั้ง');
-      handleFirestoreError(err, OperationType.CREATE, 'queues');
+      handleFirestoreError(err, OperationType.WRITE, `queues & queue_counters/${counterKey}`);
     } finally {
       setSubmitting(false);
     }
@@ -445,20 +562,36 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
                       ? selectedCounter
                       : activeAllowedCounters[0];
                     const activeCounter = currentActive === counterLabel;
+                    const code = extractCounterCode(counterLabel, selectedService.counterPrefix);
+                    const nextTicketHint = counterSeqLoaded
+                      ? `คิวถัดไป ${formatCounterTicket(code, (counterLastSeq[counterLabel] ?? 0) + 1)}`
+                      : `เลขคิว ${code}-001 เป็นต้นไป`;
                     return (
                       <button
                         key={counterLabel}
                         type="button"
-                        onClick={() => setSelectedCounter(counterLabel)}
+                        onClick={() => {
+                          manualCounterSelectedRef.current = true;
+                          setSelectedCounter(counterLabel);
+                        }}
                         aria-pressed={activeCounter}
-                        className={`min-h-[44px] px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5 ${
+                        className={`min-h-[48px] px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
                           activeCounter
                             ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
                             : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
                         }`}
                       >
-                        {activeCounter && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
-                        <span>{counterLabel}</span>
+                        <span className="inline-flex items-center gap-1.5">
+                          {activeCounter && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                          <span>{counterLabel}</span>
+                        </span>
+                        <span
+                          className={`text-[11px] font-mono tabular-nums font-medium ${
+                            activeCounter ? 'text-amber-200' : 'text-slate-500'
+                          }`}
+                        >
+                          {nextTicketHint}
+                        </span>
                       </button>
                     );
                   })}
@@ -478,7 +611,10 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
                 required
                 value={date}
                 min={new Date().toISOString().slice(0, 10)}
-                onChange={setDate}
+                onChange={(nextDate) => {
+                  manualCounterSelectedRef.current = false;
+                  setDate(nextDate);
+                }}
               />
             </div>
 
