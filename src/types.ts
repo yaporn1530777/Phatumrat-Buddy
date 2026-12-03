@@ -19,7 +19,7 @@ export interface SmartQueueRecord {
   divisionId: DivisionId;
   serviceId: string;
   serviceName: string;
-  branch: 'district_office' | 'amphoe_yim';
+  branch: 'district_office' | 'municipality_pathumrat' | 'amphoe_yim';
   date: string;
   timeSlot: string;
   status: 'waiting' | 'pre_checked' | 'called' | 'serving' | 'completed' | 'cancelled';
@@ -180,4 +180,15 @@ export interface OfficeRequestRecord {
   officerNote?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export interface CounterFeedbackRecord {
+  id: string;
+  userId: string;
+  queueId: string;
+  counterNumber: string;
+  serviceName: string;
+  rating: number;
+  comment?: string;
+  createdAt?: Timestamp;
 }

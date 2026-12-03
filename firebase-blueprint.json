@@ -40,7 +40,7 @@
         "divisionId": { "type": "string", "enum": ["registration", "licensing", "damrongdhama", "local_admin", "security_status"] },
         "serviceId": { "type": "string", "minLength": 1, "maxLength": 80 },
         "serviceName": { "type": "string", "minLength": 1, "maxLength": 160 },
-        "branch": { "type": "string", "enum": ["district_office", "amphoe_yim"] },
+        "branch": { "type": "string", "enum": ["district_office", "municipality_pathumrat", "amphoe_yim"] },
         "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "timeSlot": { "type": "string", "minLength": 5, "maxLength": 30 },
         "status": { "type": "string", "enum": ["waiting", "pre_checked", "called", "serving", "completed", "cancelled"] },

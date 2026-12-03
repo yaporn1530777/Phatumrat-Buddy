@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, User } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -10,6 +10,15 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'yaporn1530777@gmail.com';
+export const BOOTSTRAPPED_ADMIN_UIDS = ['tQlX67HvNnR5Jj2dEOAgMM7tEtt1'] as const;
+
+export function isBootstrappedAdminUser(user: User | null | undefined): boolean {
+  if (!user || !user.emailVerified) return false;
+  return (
+    BOOTSTRAPPED_ADMIN_UIDS.includes(user.uid as (typeof BOOTSTRAPPED_ADMIN_UIDS)[number]) ||
+    user.email === BOOTSTRAPPED_ADMIN_EMAIL
+  );
+}
 
 export enum OperationType {
   CREATE = 'create',

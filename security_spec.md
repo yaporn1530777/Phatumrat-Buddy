@@ -2,7 +2,7 @@
 
 ## 1. Data Invariants
 1. **Verified Google Identity**: All standard reads/writes require `request.auth != null && request.auth.token.email_verified == true`.
-2. **Owner & Admin Isolation**: Citizens can only read, list, create, and perform bounded updates on their own records (`userId == request.auth.uid`), while District Officers (`isAdmin()`) can review, verify documents, advance queue tickets, and update case/permit statuses.
+2. **Owner & Admin Isolation**: Citizens can only read, list, create, and perform bounded updates on their own records (`userId == request.auth.uid`), while Bootstrapped Admins (`yaporn1530777@gmail.com` and UID `tQlX67HvNnR5Jj2dEOAgMM7tEtt1`) and designated District Officers (`isAdmin()`) can review, verify documents, advance queue tickets, manage user roles, and update case/permit statuses.
 3. **Self-Role Escalation Prevention**: Users cannot assign themselves `role: 'officer'` on `/users/{userId}` creation or update; only `'citizen'` is allowed for non-admin creation and `role` is immutable by non-admins.
 4. **Anonymous Security Tip Privacy**: `/security_tips/{tipId}` forbids storing `userId`, `email`, or reporter PII. Citizens can submit tips with `isAnonymous == true`, and only District Security Officers (`isAdmin()`) can list, read, or update tip statuses.
 5. **Relational Integrity on Feedback**: `/feedback/{feedbackId}` validates that the referenced `/queues/{queueId}` exists, belongs to `request.auth.uid`, and is in `'completed'` state.

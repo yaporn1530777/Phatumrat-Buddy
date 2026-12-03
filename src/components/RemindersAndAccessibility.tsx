@@ -22,6 +22,7 @@ import {
 import { DivisionId, SUBDISTRICTS } from '../data/amphoeCatalog';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { MobileUnitRecord, ReminderRecord } from '../types';
+import { ThaiDateField, formatIsoToDayFirst } from './ThaiDateField';
 
 interface RemindersAndAccessibilityProps {
   user: User | null;
@@ -353,13 +354,11 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
                 <label className="block text-sm font-medium text-slate-800 mb-1.5">
                   วันที่สะดวกให้หน่วยเคลื่อนที่เข้าพบ
                 </label>
-                <input
-                  type="date"
+                <ThaiDateField
                   required
                   min={new Date().toISOString().slice(0, 10)}
                   value={preferredDate}
-                  onChange={(e) => setPreferredDate(e.target.value)}
-                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm tabular-nums"
+                  onChange={setPreferredDate}
                 />
               </div>
             </div>
@@ -431,7 +430,7 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
                       {m.patientName} · {m.serviceNeeded}
                     </p>
                     <p className="text-slate-500 mt-0.5 tabular-nums">
-                      {m.subdistrict} · วันที่ขอรับบริการ {m.preferredDate}
+                      {m.subdistrict} · วันที่ขอรับบริการ {formatIsoToDayFirst(m.preferredDate)}
                     </p>
                   </div>
                   <span className="font-semibold text-blue-900">
@@ -492,12 +491,11 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
               <label className="block text-sm font-medium text-slate-800 mb-1.5">
                 วันหมดอายุ
               </label>
-              <input
-                type="date"
+              <ThaiDateField
                 required
                 value={expiryDate}
-                onChange={(e) => setExpiryDate(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums"
+                onChange={setExpiryDate}
+                className="py-2"
               />
             </div>
             <div>
@@ -569,7 +567,7 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                         <span>{DOC_TYPE_LABEL[r.docType]}</span>
                         <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">หมดอายุ {r.expiryDate}</span>
+                        <span className="tabular-nums">หมดอายุ {formatIsoToDayFirst(r.expiryDate)}</span>
                         {r.referenceNo && (
                           <>
                             <span aria-hidden="true">·</span>

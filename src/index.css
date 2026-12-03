@@ -1,5 +1,19 @@
 @import "tailwindcss";
 
+@theme {
+  /* Pathum Rat Civic Identity: Porcelain Neutrals, Royal Civic Navy & Crimson Lotus */
+  --color-slate-50: #f7f9fc;
+  --color-blue-50: #f1f5fc;
+  --color-blue-100: #e2ebf8;
+  --color-blue-200: #c7d9f2;
+  --color-blue-700: #265496;
+  --color-blue-800: #1e427a;
+  --color-blue-900: #163360;
+  --color-blue-950: #0f2344;
+  --color-rose-700: #a61c46;
+  --color-rose-800: #8b1539;
+}
+
 @layer base {
   :root {
     --font-display: 'Prompt', 'Plus Jakarta Sans', sans-serif;
@@ -10,6 +24,7 @@
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    background-color: #f7f9fc;
   }
 
   h1, h2, h3, .font-display {
@@ -25,7 +40,7 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid #1e3a8a;
+    outline: 2px solid #163360;
     outline-offset: 2px;
   }
 }

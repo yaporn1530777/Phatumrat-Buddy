@@ -24,7 +24,10 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isSignedIn() && request.auth.token.email == 'yaporn1530777@gmail.com';
+      return isSignedIn() && (
+        request.auth.uid == 'tQlX67HvNnR5Jj2dEOAgMM7tEtt1' ||
+        request.auth.token.email == 'yaporn1530777@gmail.com'
+      );
     }
 
     function isAdmin() {
@@ -109,7 +112,7 @@ service cloud.firestore {
         && data.divisionId in ['registration', 'licensing', 'damrongdhama', 'local_admin', 'security_status']
         && data.serviceId is string && data.serviceId.size() >= 1 && data.serviceId.size() <= 80
         && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 160
-        && data.branch in ['district_office', 'amphoe_yim']
+        && data.branch in ['district_office', 'municipality_pathumrat', 'amphoe_yim']
         && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && data.timeSlot is string && data.timeSlot.size() >= 5 && data.timeSlot.size() <= 30
         && data.status in ['waiting', 'pre_checked', 'called', 'serving', 'completed', 'cancelled']

@@ -8,15 +8,15 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import {
-  Calendar,
   Clock,
   MapPin,
-  Upload,
   CheckCircle2,
-  FileCheck2,
   AlertCircle,
   Star,
   Volume2,
+  VolumeX,
+  Vibrate,
+  BellRing,
   XCircle,
   Ticket,
 } from 'lucide-react';
@@ -27,7 +27,11 @@ import {
 } from '../data/amphoeCatalog';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { SmartQueueRecord } from '../types';
-import { compressImageToDataUrl } from '../utils/imageCompress';
+import { ThaiDateField, formatIsoToDayFirst } from './ThaiDateField';
+import {
+  formatCounterForThaiSpeech,
+  formatTicketNumberForThaiSpeech,
+} from '../utils/queueAlert';
 
 interface SmartQueueModuleProps {
   user: User | null;
@@ -35,23 +39,24 @@ interface SmartQueueModuleProps {
   preselectedServiceId?: string;
   onRequestSignIn: () => void;
   onSpeakText?: (text: string) => void;
+  soundEnabled?: boolean;
+  vibrationEnabled?: boolean;
+  onToggleSound?: () => void;
+  onToggleVibration?: () => void;
+  onTestAlert?: (targetQueue?: SmartQueueRecord) => void;
 }
 
 const STATUS_LABELS: Record<SmartQueueRecord['status'], string> = {
-  waiting: 'รอตรวจเอกสาร / รอเรียกคิว',
-  pre_checked: 'ตรวจเอกสารล่วงหน้าแล้ว',
+  waiting: 'รอเรียกคิว',
+  pre_checked: 'ยืนยันคิวแล้ว',
   called: 'กำลังเรียกคิวของคุณ',
   serving: 'กำลังให้บริการที่เคาน์เตอร์',
   completed: 'เสร็จสิ้นภารกิจแล้ว',
   cancelled: 'ยกเลิกคิวแล้ว',
 };
 
-const PREVERIFY_LABELS: Record<SmartQueueRecord['preVerifyStatus'], string> = {
-  pending: 'ยังไม่อัปโหลดเอกสาร',
-  uploaded: 'อัปโหลดแล้ว · รอเจ้าหน้าที่ตรวจ',
-  approved: 'เอกสารครบถ้วน ผ่านการตรวจสอบ',
-  needs_fix: 'กรุณาอัปโหลดเอกสารเพิ่มเติม',
-};
+const ID_CARD_SUBGROUP = 'บัตรประจำตัวประชาชน';
+const ID_CARD_COUNTERS: readonly string[] = ['ช่องหมายเลข 1'];
 
 export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
   user,
@@ -59,6 +64,11 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
   preselectedServiceId,
   onRequestSignIn,
   onSpeakText,
+  soundEnabled = true,
+  vibrationEnabled = true,
+  onToggleSound,
+  onToggleVibration,
+  onTestAlert,
 }) => {
   const availableServices = useMemo(
     () => CIVIC_SERVICES.filter((s) => s.divisionId === 'registration'),
@@ -70,25 +80,100 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
     return matched ? matched.id : availableServices[0].id;
   });
 
+  const selectedService = useMemo(() => {
+    return (
+      availableServices.find((s) => s.id === selectedServiceId) || availableServices[0]
+    );
+  }, [selectedServiceId, availableServices]);
+
+  const isIdCardService = selectedService.subGroup === ID_CARD_SUBGROUP;
+
+  const [branch, setBranch] = useState<SmartQueueRecord['branch']>('district_office');
+  const [selectedCounter, setSelectedCounter] = useState<string>(() => {
+    const initialSvc =
+      availableServices.find((s) => s.id === preselectedServiceId) || availableServices[0];
+    if (initialSvc.subGroup === ID_CARD_SUBGROUP) {
+      return ID_CARD_COUNTERS[0];
+    }
+    const initialBranch = BRANCH_OPTIONS[0];
+    const counters = initialBranch.allowedCounters;
+    if (!counters || counters.length === 0) return '';
+    const count = queues.filter(
+      (q) => q.branch === initialBranch.id && q.status !== 'cancelled'
+    ).length;
+    return counters[count % counters.length];
+  });
+
+  const visibleBranches = useMemo(
+    () =>
+      isIdCardService
+        ? BRANCH_OPTIONS.filter((b) => b.id === 'district_office')
+        : BRANCH_OPTIONS,
+    [isIdCardService]
+  );
+
+  const selectedBranch = useMemo(
+    () => visibleBranches.find((b) => b.id === branch) || visibleBranches[0],
+    [visibleBranches, branch]
+  );
+
+  const activeAllowedCounters = useMemo(
+    () => (isIdCardService ? ID_CARD_COUNTERS : selectedBranch.allowedCounters || []),
+    [isIdCardService, selectedBranch]
+  );
+
+  const syncServiceSelection = (nextServiceId: string) => {
+    const matched = availableServices.find((s) => s.id === nextServiceId) || availableServices[0];
+    setSelectedServiceId(matched.id);
+    if (matched.subGroup === ID_CARD_SUBGROUP) {
+      setBranch('district_office');
+      setSelectedCounter(ID_CARD_COUNTERS[0]);
+    } else {
+      const target = BRANCH_OPTIONS.find((b) => b.id === branch) || BRANCH_OPTIONS[0];
+      const counters = target.allowedCounters || [];
+      if (counters.length > 0 && !counters.includes(selectedCounter)) {
+        const count = queues.filter(
+          (q) => q.branch === target.id && q.status !== 'cancelled'
+        ).length;
+        setSelectedCounter(counters[count % counters.length]);
+      }
+    }
+  };
+
   useEffect(() => {
     if (preselectedServiceId) {
       const matched = availableServices.find((s) => s.id === preselectedServiceId);
       if (matched) {
-        setSelectedServiceId(matched.id);
-        setCheckedDocs([]);
+        syncServiceSelection(matched.id);
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preselectedServiceId, availableServices]);
 
-  const branch = 'district_office' as const;
+  const handleSelectBranch = (nextBranch: SmartQueueRecord['branch']) => {
+    if (isIdCardService) {
+      setBranch('district_office');
+      setSelectedCounter(ID_CARD_COUNTERS[0]);
+      return;
+    }
+    setBranch(nextBranch);
+    const target = BRANCH_OPTIONS.find((b) => b.id === nextBranch);
+    if (target?.allowedCounters && target.allowedCounters.length > 0) {
+      const existingCount = queues.filter(
+        (q) => q.branch === nextBranch && q.status !== 'cancelled'
+      ).length;
+      const autoCounter =
+        target.allowedCounters[existingCount % target.allowedCounters.length];
+      setSelectedCounter(autoCounter);
+    } else {
+      setSelectedCounter('');
+    }
+  };
   const [date, setDate] = useState<string>(() => {
     const tomorrow = new Date(Date.now() + 86400000);
     return tomorrow.toISOString().slice(0, 10);
   });
   const [timeSlot, setTimeSlot] = useState<string>(TIME_SLOTS[1]);
-  const [checkedDocs, setCheckedDocs] = useState<string[]>([]);
-  const [docNote, setDocNote] = useState<string>('');
-  const [docPreviewDataUrl, setDocPreviewDataUrl] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -98,62 +183,6 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
   const [ratingValue, setRatingValue] = useState<number>(5);
   const [ratingComment, setRatingComment] = useState<string>('');
   const [ratingSubmitting, setRatingSubmitting] = useState(false);
-
-  // Upload docs to existing waiting queue
-  const [uploadingQueueId, setUploadingQueueId] = useState<string | null>(null);
-
-  const selectedService = useMemo(() => {
-    return (
-      availableServices.find((s) => s.id === selectedServiceId) || availableServices[0]
-    );
-  }, [selectedServiceId, availableServices]);
-
-  const toggleDocCheck = (docLabel: string) => {
-    setCheckedDocs((prev) =>
-      prev.includes(docLabel) ? prev.filter((item) => item !== docLabel) : [...prev, docLabel]
-    );
-  };
-
-  const handleFileChange = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-    targetQueue?: SmartQueueRecord
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setErrorMsg(null);
-    try {
-      const compressed = await compressImageToDataUrl(file);
-      if (targetQueue) {
-        if (!user) return;
-        setUploadingQueueId(targetQueue.id);
-        const ref = doc(db, 'queues', targetQueue.id);
-        try {
-          await updateDoc(ref, {
-            preVerifyStatus: 'uploaded',
-            uploadedDocNames:
-              targetQueue.uploadedDocNames && targetQueue.uploadedDocNames.length > 0
-                ? targetQueue.uploadedDocNames
-                : ['เอกสารแนบเพิ่มเติม'],
-            uploadedDocSummary: (targetQueue.uploadedDocSummary || 'แนบภาพถ่ายเอกสารล่วงหน้า').slice(
-              0,
-              1500
-            ),
-            docPreviewDataUrl: compressed,
-            updatedAt: serverTimestamp(),
-          });
-          setFeedbackMsg(`อัปโหลดเอกสารสำหรับคิว ${targetQueue.ticketNumber} เรียบร้อยแล้ว`);
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `queues/${targetQueue.id}`);
-        } finally {
-          setUploadingQueueId(null);
-        }
-      } else {
-        setDocPreviewDataUrl(compressed);
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'ไม่สามารถอัปโหลดรูปภาพได้');
-    }
-  };
 
   const handleBookQueue = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -169,7 +198,8 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
     const ref = doc(collection(db, 'queues'));
     const randomNum = Math.floor(100 + Math.random() * 900);
     const ticketNumber = `${selectedService.counterPrefix}${randomNum}`;
-    const hasUploaded = Boolean(docPreviewDataUrl) || checkedDocs.length > 0;
+
+    const effectiveBranch = isIdCardService ? 'district_office' : selectedBranch.id;
 
     const payload: Record<string, unknown> = {
       userId: user.uid,
@@ -178,38 +208,47 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
       divisionId: selectedService.divisionId,
       serviceId: selectedService.id,
       serviceName: selectedService.name.slice(0, 160),
-      branch,
+      branch: effectiveBranch,
       date,
       timeSlot,
       status: 'waiting',
-      preVerifyStatus: hasUploaded ? 'uploaded' : 'pending',
-      uploadedDocNames: checkedDocs.slice(0, 10),
-      uploadedDocSummary: (
-        docNote.trim() ||
-        (checkedDocs.length > 0
-          ? `เตรียมเอกสารครบ ${checkedDocs.length}/${selectedService.requiredDocs.length} รายการ`
-          : 'ยังไม่ได้แนบเอกสารล่วงหน้า')
-      ).slice(0, 1500),
+      preVerifyStatus: 'pending',
       rated: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
 
-    if (docPreviewDataUrl) {
-      payload.docPreviewDataUrl = docPreviewDataUrl;
+    const assignedCounter =
+      activeAllowedCounters.length > 0
+        ? (activeAllowedCounters.includes(selectedCounter)
+            ? selectedCounter
+            : activeAllowedCounters[0]
+          ).slice(0, 20)
+        : '';
+
+    if (assignedCounter) {
+      payload.counterNumber = assignedCounter;
     }
 
     try {
       await setDoc(ref, payload);
+      const counterSuffix = assignedCounter ? ` · ${assignedCounter}` : '';
       setFeedbackMsg(
-        `จองคิวสำเร็จ! หมายเลขคิวของคุณคือ ${ticketNumber} (ที่ว่าการอำเภอปทุมรัตต์)`
+        `จองคิวสำเร็จ! หมายเลขคิวของคุณคือ ${ticketNumber} (${selectedBranch.name}${counterSuffix})`
       );
       if (onSpeakText) {
-        onSpeakText(`จองคิวสำเร็จ หมายเลขคิว ${ticketNumber} วันที่ ${date} เวลา ${timeSlot}`);
+        const spokenTicket = formatTicketNumberForThaiSpeech(ticketNumber);
+        const spokenCounter = assignedCounter ? formatCounterForThaiSpeech(assignedCounter) : '';
+        onSpeakText(
+          `จองคิวสำเร็จ หมายเลขคิว ${spokenTicket} ${selectedBranch.name} ${spokenCounter} วันที่ ${formatIsoToDayFirst(date)} เวลา ${timeSlot}`
+        );
       }
-      setDocPreviewDataUrl('');
-      setDocNote('');
-      setCheckedDocs([]);
+      if (activeAllowedCounters.length > 0) {
+        const nextCount =
+          queues.filter((q) => q.branch === effectiveBranch && q.status !== 'cancelled').length +
+          1;
+        setSelectedCounter(activeAllowedCounters[nextCount % activeAllowedCounters.length]);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `queues/${ref.id}`);
     } finally {
@@ -267,7 +306,7 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
   return (
     <section className="space-y-8">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left: Booking & Pre-Verification Form */}
+        {/* Left: Booking Form */}
         <form
           onSubmit={handleBookQueue}
           className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6"
@@ -275,10 +314,10 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-5">
             <div>
               <p className="text-xs font-medium text-blue-900">
-                01. งานทะเบียนและบัตรประจำตัวประชาชน
+                งานทะเบียนและบัตรประจำตัวประชาชน
               </p>
               <h2 className="text-xl sm:text-2xl font-semibold text-slate-900 mt-1">
-                จองคิวอัจฉริยะและตรวจเอกสารล่วงหน้า
+                จองคิวอัจฉริยะ
               </h2>
               <p className="text-sm text-slate-500 mt-1">
                 เฉพาะบริการงานทะเบียนราษฎร บัตรประชาชน ทะเบียนครอบครัว และคัดรับรองเอกสาร
@@ -308,10 +347,7 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
             <select
               id="service-select"
               value={selectedService.id}
-              onChange={(e) => {
-                setSelectedServiceId(e.target.value);
-                setCheckedDocs([]);
-              }}
+              onChange={(e) => syncServiceSelection(e.target.value)}
               className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
             >
               {availableServices.map((service) => (
@@ -336,19 +372,100 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
             <label className="block text-sm font-medium text-slate-800">
               2. สถานที่ให้บริการ
             </label>
-            {BRANCH_OPTIONS.map((b) => (
-              <div
-                key={b.id}
-                className="text-left p-4 rounded-xl border border-blue-900 bg-blue-50/50"
-              >
-                <div className="flex items-center gap-2 font-medium text-sm text-slate-900">
-                  <MapPin className="w-4 h-4 text-blue-900 shrink-0" />
-                  <span>{b.name}</span>
+            <div
+              className={`grid gap-3 ${
+                visibleBranches.length === 1 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
+              }`}
+            >
+              {visibleBranches.map((b) => {
+                const isSelected = selectedBranch.id === b.id;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => handleSelectBranch(b.id)}
+                    aria-pressed={isSelected}
+                    className={`min-h-[44px] text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                      isSelected
+                        ? 'border-blue-900 bg-blue-50/70 ring-2 ring-blue-900/20 shadow-xs'
+                        : 'border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 font-semibold text-sm text-slate-900">
+                        <span className="flex items-center gap-2">
+                          <MapPin
+                            className={`w-4 h-4 shrink-0 ${
+                              isSelected ? 'text-blue-900' : 'text-slate-500'
+                            }`}
+                          />
+                          <span>{b.name}</span>
+                        </span>
+                        {isSelected && (
+                          <CheckCircle2 className="w-4 h-4 text-blue-900 shrink-0" />
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                        {b.address}
+                      </p>
+                    </div>
+                    <p className="text-xs font-medium text-slate-700 mt-2 tabular-nums">
+                      {b.hours}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeAllowedCounters.length > 0 && (
+              <div className="p-3.5 rounded-xl border border-blue-200 bg-blue-50/60 space-y-2.5">
+                {!isIdCardService && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-blue-950">
+                      ระบบเลือกช่องบริการให้อัตโนมัติ (
+                      {activeAllowedCounters
+                        .map((c, idx) => (idx === 0 ? c : c.replace('ช่องหมายเลข ', '')))
+                        .join(' หรือ ')}
+                      )
+                    </span>
+                    <span className="font-semibold text-blue-900 tabular-nums">
+                      ช่องที่ระบบเลือก:{' '}
+                      {activeAllowedCounters.includes(selectedCounter)
+                        ? selectedCounter
+                        : activeAllowedCounters[0]}
+                    </span>
+                  </div>
+                )}
+                <div
+                  className={`grid gap-2 ${
+                    activeAllowedCounters.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                  }`}
+                >
+                  {activeAllowedCounters.map((counterLabel) => {
+                    const currentActive = activeAllowedCounters.includes(selectedCounter)
+                      ? selectedCounter
+                      : activeAllowedCounters[0];
+                    const activeCounter = currentActive === counterLabel;
+                    return (
+                      <button
+                        key={counterLabel}
+                        type="button"
+                        onClick={() => setSelectedCounter(counterLabel)}
+                        aria-pressed={activeCounter}
+                        className={`min-h-[44px] px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5 ${
+                          activeCounter
+                            ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
+                            : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {activeCounter && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                        <span>{counterLabel}</span>
+                      </button>
+                    );
+                  })}
                 </div>
-                <p className="text-xs text-slate-600 mt-1.5">{b.address}</p>
-                <p className="text-xs text-slate-700 mt-1 tabular-nums">{b.hours}</p>
               </div>
-            ))}
+            )}
           </div>
 
           {/* Step 3 & 4: Date & Time */}
@@ -357,18 +474,13 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
               <label htmlFor="queue-date" className="block text-sm font-medium text-slate-800">
                 3. วันที่นัดหมาย
               </label>
-              <div className="relative">
-                <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
-                <input
-                  id="queue-date"
-                  type="date"
-                  required
-                  value={date}
-                  min={new Date().toISOString().slice(0, 10)}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="w-full pl-10 pr-3.5 py-2.5 border border-slate-300 rounded-lg text-sm text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-900"
-                />
-              </div>
+              <ThaiDateField
+                id="queue-date"
+                required
+                value={date}
+                min={new Date().toISOString().slice(0, 10)}
+                onChange={setDate}
+              />
             </div>
 
             <div className="space-y-1.5">
@@ -389,84 +501,6 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
                     </option>
                   ))}
                 </select>
-              </div>
-            </div>
-          </div>
-
-          {/* Step 5: Pre-Verification Document Checklist & Photo Upload */}
-          <div className="pt-4 border-t border-slate-100 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                <FileCheck2 className="w-5 h-5 text-blue-900" />
-                ตรวจสอบเอกสารล่วงหน้า (Pre-Verification)
-              </h3>
-              <span className="text-xs text-slate-500 tabular-nums">
-                เตรียมแล้ว {checkedDocs.length}/{selectedService.requiredDocs.length} รายการ
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              {selectedService.requiredDocs.map((reqDoc) => {
-                const isChecked = checkedDocs.includes(reqDoc);
-                return (
-                  <label
-                    key={reqDoc}
-                    className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
-                      isChecked
-                        ? 'bg-emerald-50/50 border-emerald-300'
-                        : 'bg-slate-50 border-slate-200 hover:bg-slate-100/70'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={() => toggleDocCheck(reqDoc)}
-                      className="mt-0.5 w-4 h-4 accent-blue-900 shrink-0"
-                    />
-                    <span className="text-sm text-slate-800 leading-snug">{reqDoc}</span>
-                  </label>
-                );
-              })}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  อัปโหลดภาพถ่ายเอกสารให้เจ้าหน้าที่ตรวจล่วงหน้า (ไม่บังคับ)
-                </label>
-                <label className="flex items-center justify-center gap-2 px-4 py-3 border border-dashed border-slate-300 rounded-xl text-sm text-slate-700 hover:bg-slate-50 cursor-pointer transition-colors">
-                  <Upload className="w-4 h-4 text-blue-900" />
-                  <span>{docPreviewDataUrl ? 'เปลี่ยนภาพถ่ายเอกสาร' : 'ถ่ายภาพ / เลือกไฟล์เอกสาร'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => handleFileChange(e)}
-                    className="hidden"
-                  />
-                </label>
-                {docPreviewDataUrl && (
-                  <div className="mt-2 relative rounded-lg overflow-hidden border border-slate-200">
-                    <img
-                      src={docPreviewDataUrl}
-                      alt="ตัวอย่างเอกสารที่อัปโหลด"
-                      className="w-full h-32 object-cover"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label htmlFor="doc-note" className="block text-xs font-medium text-slate-700 mb-1.5">
-                  หมายเหตุถึงเจ้าหน้าที่ตรวจเอกสาร
-                </label>
-                <textarea
-                  id="doc-note"
-                  rows={3}
-                  value={docNote}
-                  onChange={(e) => setDocNote(e.target.value)}
-                  placeholder="เช่น เจ้าบ้านมอบอำนาจ หรือมีใบแจ้งความแนบมาด้วย"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
-                />
               </div>
             </div>
           </div>
@@ -494,7 +528,7 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
               {user
                 ? submitting
                   ? 'กำลังออกบัตรคิว...'
-                  : 'ยืนยันการจองคิวและส่งเอกสารตรวจล่วงหน้า'
+                  : 'ยืนยันการจองคิว'
                 : 'เข้าสู่ระบบด้วยบัญชี Google เพื่อจองคิว'}
             </button>
           </div>
@@ -510,12 +544,62 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
                   คิวของคุณแบบ Real-time
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  อัปเดตสถานะการตรวจเอกสารและเสียงเรียกคิวอัตโนมัติ
+                  แจ้งเตือนด้วยเสียงและระบบสั่นอัตโนมัติเมื่อเจ้าหน้าที่เรียกคิว
                 </p>
               </div>
               <span className="text-sm font-mono tabular-nums font-semibold text-blue-900">
                 {queues.filter((q) => q.status !== 'cancelled').length} รายการ
               </span>
+            </div>
+
+            {/* Sound & Vibration Alert Controls */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onToggleSound && (
+                  <button
+                    type="button"
+                    onClick={onToggleSound}
+                    aria-pressed={soundEnabled}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                      soundEnabled
+                        ? 'bg-blue-900 text-white border-blue-900'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    {soundEnabled ? (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    )}
+                    <span>เสียงเรียกคิว: {soundEnabled ? 'เปิด' : 'ปิด'}</span>
+                  </button>
+                )}
+                {onToggleVibration && (
+                  <button
+                    type="button"
+                    onClick={onToggleVibration}
+                    aria-pressed={vibrationEnabled}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                      vibrationEnabled
+                        ? 'bg-blue-900 text-white border-blue-900'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Vibrate className="w-3.5 h-3.5" />
+                    <span>ระบบสั่น: {vibrationEnabled ? 'เปิด' : 'ปิด'}</span>
+                  </button>
+                )}
+              </div>
+              {onTestAlert && (
+                <button
+                  type="button"
+                  onClick={() => onTestAlert()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <BellRing className="w-3.5 h-3.5" />
+                  <span>ทดสอบเสียง/สั่น</span>
+                </button>
+              )}
             </div>
 
             {!user ? (
@@ -556,10 +640,13 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <div className="flex items-center gap-2 text-xs text-slate-500">
-                            <span>ที่ว่าการอำเภอปทุมรัตต์</span>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                            <span className="font-medium text-slate-700">
+                              {BRANCH_OPTIONS.find((b) => b.id === q.branch)?.name ||
+                                'ที่ว่าการอำเภอปทุมรัตต์'}
+                            </span>
                             <span aria-hidden="true">·</span>
-                            <span className="tabular-nums">{q.date}</span>
+                            <span className="tabular-nums">{formatIsoToDayFirst(q.date)}</span>
                             <span aria-hidden="true">·</span>
                             <span className="tabular-nums">{q.timeSlot}</span>
                           </div>
@@ -579,7 +666,7 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
                         </div>
                       </div>
 
-                      {/* Real-time status & pre-verify line */}
+                      {/* Real-time status line */}
                       <div className="text-xs space-y-1 pt-2 border-t border-slate-200/80">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-slate-500">สถานะคิว:</span>
@@ -597,20 +684,6 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
                             {STATUS_LABELS[q.status]}
                           </span>
                         </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-500">ผลตรวจเอกสาร:</span>
-                          <span
-                            className={`font-medium ${
-                              q.preVerifyStatus === 'approved'
-                                ? 'text-emerald-700'
-                                : q.preVerifyStatus === 'needs_fix'
-                                ? 'text-red-700'
-                                : 'text-slate-700'
-                            }`}
-                          >
-                            {PREVERIFY_LABELS[q.preVerifyStatus]}
-                          </span>
-                        </div>
                         {q.officerNote && (
                           <p className="text-slate-700 bg-white border border-slate-200 rounded-md p-2 mt-1">
                             เจ้าหน้าที่: {q.officerNote}
@@ -618,25 +691,22 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
                         )}
                       </div>
 
-                      {/* Actions for waiting/pre_checked */}
+                      {/* Actions for waiting/called queues */}
+                      {isCalled && onTestAlert && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => onTestAlert(q)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                            ฟังเสียงเรียกคิวซ้ำ
+                          </button>
+                        </div>
+                      )}
+
                       {isActive && (q.status === 'waiting' || q.status === 'pre_checked') && (
                         <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 cursor-pointer">
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>
-                              {uploadingQueueId === q.id
-                                ? 'กำลังอัปโหลด...'
-                                : q.docPreviewDataUrl
-                                ? 'อัปโหลดเอกสารใหม่'
-                                : 'แนบภาพเอกสาร'}
-                            </span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={(e) => handleFileChange(e, q)}
-                              className="hidden"
-                            />
-                          </label>
                           <button
                             type="button"
                             onClick={() => handleCancelQueue(q)}

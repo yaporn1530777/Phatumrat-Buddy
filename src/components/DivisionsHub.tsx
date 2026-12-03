@@ -19,13 +19,18 @@ import {
   Building2,
   Compass,
   Briefcase,
-  Calendar,
   IdCard,
   FileBadge,
   ShieldCheck,
   ChevronDown,
+  BookOpen,
+  ExternalLink,
+  Globe,
 } from 'lucide-react';
 import {
+  BORA_MANUAL_URL,
+  BORA_REGISTRATION_MANUAL,
+  BoraManualCategoryId,
   CIVIC_SERVICES,
   COMMUNITY_LEADERS,
   DISTRICT_OFFICE_CATEGORIES,
@@ -44,6 +49,7 @@ import {
   PermitRecord,
 } from '../types';
 import { compressImageToDataUrl } from '../utils/imageCompress';
+import { ThaiDateField, formatIsoToDayFirst } from './ThaiDateField';
 
 interface DivisionsHubProps {
   user: User | null;
@@ -98,27 +104,57 @@ const DIVISION_LAUNCHER_META: Record<
   registration: {
     shortMobileLabel: 'ทะเบียนฯ',
     icon: IdCard,
-    bgClass: 'bg-sky-600 text-white',
+    bgClass: 'bg-gradient-to-br from-sky-500 to-blue-600 text-white border border-sky-600/80 shadow-sm shadow-sky-900/20',
   },
   licensing: {
     shortMobileLabel: 'ใบอนุญาต',
     icon: FileBadge,
-    bgClass: 'bg-slate-700 text-white',
+    bgClass: 'bg-gradient-to-br from-slate-700 to-slate-800 text-white border border-slate-800 shadow-sm shadow-slate-900/20',
   },
   damrongdhama: {
     shortMobileLabel: 'ดำรงธรรม',
     icon: Scale,
-    bgClass: 'bg-amber-600 text-white',
+    bgClass: 'bg-gradient-to-br from-amber-500 to-orange-600 text-white border border-amber-600/80 shadow-sm shadow-amber-900/20',
   },
   local_admin: {
     shortMobileLabel: 'ปกครอง',
     icon: ShieldCheck,
-    bgClass: 'bg-emerald-600 text-white',
+    bgClass: 'bg-gradient-to-br from-emerald-600 to-teal-700 text-white border border-emerald-700/80 shadow-sm shadow-emerald-900/20',
   },
   district_office: {
     shortMobileLabel: 'สำนักงาน',
     icon: Building2,
-    bgClass: 'bg-violet-600 text-white',
+    bgClass: 'bg-gradient-to-br from-violet-600 to-purple-700 text-white border border-violet-700/80 shadow-sm shadow-violet-900/20',
+  },
+};
+
+const MANUAL_CATEGORY_META: Record<
+  BoraManualCategoryId,
+  {
+    shortLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+    bgClass: string;
+  }
+> = {
+  civil: {
+    shortLabel: 'ทะเบียนราษฎร',
+    icon: Users,
+    bgClass: 'bg-gradient-to-br from-sky-500 to-blue-600 text-white border border-sky-600/80 shadow-sm shadow-sky-900/20',
+  },
+  general: {
+    shortLabel: 'ทะเบียนทั่วไป',
+    icon: FileText,
+    bgClass: 'bg-gradient-to-br from-amber-500 to-orange-600 text-white border border-amber-600/80 shadow-sm shadow-amber-900/20',
+  },
+  idcard: {
+    shortLabel: 'บัตรประชาชน',
+    icon: IdCard,
+    bgClass: 'bg-gradient-to-br from-rose-600 to-rose-700 text-white border border-rose-700/80 shadow-sm shadow-rose-900/20',
+  },
+  nationality: {
+    shortLabel: 'งานสัญชาติ',
+    icon: Globe,
+    bgClass: 'bg-gradient-to-br from-emerald-600 to-teal-700 text-white border border-emerald-700/80 shadow-sm shadow-emerald-900/20',
   },
 };
 
@@ -177,10 +213,31 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
   const [officePhone, setOfficePhone] = useState('');
   const [officeDetails, setOfficeDetails] = useState('');
 
+  // Registration & BORA 1548 Manual state
+  const [regGroupFilter, setRegGroupFilter] = useState<
+    'ทั้งหมด' | 'บัตรประจำตัวประชาชน' | 'ทะเบียนราษฎร' | 'ทะเบียนทั่วไป' | 'งานสัญชาติ'
+  >('ทั้งหมด');
+  const [activeManualCat, setActiveManualCat] = useState<BoraManualCategoryId | null>(null);
+  const [expandedManualTopicId, setExpandedManualTopicId] = useState<string | null>(null);
+
   const [expandedServiceId, setExpandedServiceId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const registrationServices = useMemo(() => {
+    const base = CIVIC_SERVICES.filter((s) => s.divisionId === 'registration');
+    if (regGroupFilter === 'ทั้งหมด') return base;
+    return base.filter((s) => s.subGroup === regGroupFilter);
+  }, [regGroupFilter]);
+
+  const activeManualCategory = useMemo(
+    () =>
+      activeManualCat
+        ? BORA_REGISTRATION_MANUAL.find((c) => c.id === activeManualCat) || null
+        : null,
+    [activeManualCat]
+  );
 
   const filteredLeaders = useMemo(() => {
     return COMMUNITY_LEADERS.filter((leader) => {
@@ -439,18 +496,18 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
                     meta.bgClass
                   } ${
                     active
-                      ? 'ring-2 ring-blue-900 ring-offset-2 shadow-md scale-105'
-                      : 'opacity-80 group-hover:opacity-100 group-hover:-translate-y-0.5'
+                      ? 'ring-3 ring-blue-950 ring-offset-2 shadow-md scale-105'
+                      : 'opacity-95 group-hover:opacity-100 group-hover:shadow-md group-hover:-translate-y-0.5'
                   }`}
                 >
-                  <DivIcon className="w-8 h-8 sm:w-9 sm:h-9" />
+                  <DivIcon className="w-8 h-8 sm:w-9 sm:h-9 stroke-[2.1]" />
                 </span>
                 <span
                   className={`text-xs sm:text-sm leading-tight text-center ${
-                    active ? 'font-semibold text-blue-950' : 'font-medium text-slate-700'
+                    active ? 'font-bold text-blue-950' : 'font-semibold text-slate-700'
                   }`}
                 >
-                  {div.number}. {meta.shortMobileLabel}
+                  {meta.shortMobileLabel}
                 </span>
               </button>
             );
@@ -472,68 +529,289 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
         </div>
       )}
 
-      {/* Division 1: Registration & Civil ID */}
+      {/* Registration & Civil ID + BORA 1548 Manual */}
       {activeDivision === 'registration' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
-          <div className="border-b border-slate-100 pb-3">
-            <h2 className="text-base sm:text-xl font-semibold text-slate-900">
-              01. งานทะเบียนและบัตรประจำตัวประชาชน
-            </h2>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
-            {CIVIC_SERVICES.filter((s) => s.divisionId === 'registration').map((service) => {
-              const isExpanded = expandedServiceId === service.id;
-              return (
-                <div
-                  key={service.id}
-                  className="p-4 rounded-xl border border-slate-200 bg-slate-50/40 flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2 text-xs text-slate-500">
-                      <span className="font-medium text-blue-900">{service.subGroup}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">~{service.estimatedMinutes} นาที</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate">{service.feeText}</span>
-                    </div>
-                    <h3 className="text-sm sm:text-base font-semibold text-slate-900 leading-snug">
-                      {service.name}
-                    </h3>
-                    {isExpanded && (
-                      <ul className="text-xs text-slate-600 space-y-1 pt-2 border-t border-slate-200/70">
-                        {service.requiredDocs.map((d) => (
-                          <li key={d}>• {d}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
+        <div className="space-y-6">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
+            <div className="border-b border-slate-100 pb-3 space-y-3">
+              <div>
+                <h2 className="text-base sm:text-xl font-semibold text-slate-900">
+                  งานทะเบียนและบัตรประจำตัวประชาชน
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                  เลือกบริการเพื่อดูรายการเอกสารที่ต้องเตรียมตามคู่มือกรมการปกครอง (สายด่วน 1548) และจองคิวล่วงหน้า
+                </p>
+              </div>
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {(
+                  [
+                    'ทั้งหมด',
+                    'บัตรประจำตัวประชาชน',
+                    'ทะเบียนราษฎร',
+                    'ทะเบียนทั่วไป',
+                    'งานสัญชาติ',
+                  ] as const
+                ).map((group) => {
+                  const isActive = regGroupFilter === group;
+                  return (
                     <button
+                      key={group}
                       type="button"
-                      onClick={() => onBookServiceQueue('registration', service.id)}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-blue-900 text-white text-xs sm:text-sm font-medium rounded-lg hover:bg-blue-800 transition-colors cursor-pointer"
+                      onClick={() => setRegGroupFilter(group)}
+                      aria-pressed={isActive}
+                      className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isActive
+                          ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
+                          : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100 hover:border-slate-400'
+                      }`}
                     >
-                      <span>จองคิว</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      {group}
                     </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+              {registrationServices.map((service) => {
+                const isExpanded = expandedServiceId === service.id;
+                return (
+                  <div
+                    key={service.id}
+                    className="p-4 rounded-xl border border-slate-200 bg-slate-50/40 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                        <span className="font-medium text-blue-900">{service.subGroup}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">~{service.estimatedMinutes} นาที</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{service.feeText}</span>
+                      </div>
+                      <h3 className="text-sm sm:text-base font-semibold text-slate-900 leading-snug">
+                        {service.name}
+                      </h3>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        {service.description}
+                      </p>
+                      {isExpanded && (
+                        <ul className="text-xs text-slate-600 space-y-1.5 pt-2.5 border-t border-slate-200/70">
+                          {service.requiredDocs.map((d) => (
+                            <li key={d} className="leading-relaxed">
+                              • {d}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onBookServiceQueue('registration', service.id)}
+                        className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-blue-800 text-white text-xs sm:text-sm font-semibold rounded-lg hover:bg-blue-900 shadow-xs transition-colors cursor-pointer"
+                      >
+                        <span>จองคิว</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedServiceId(isExpanded ? null : service.id)
+                        }
+                        className="min-h-[44px] inline-flex items-center gap-1 px-3 py-2 bg-white border border-slate-300 text-slate-800 text-xs font-semibold rounded-lg hover:bg-slate-100 hover:border-slate-400 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <span>{isExpanded ? 'ซ่อนเอกสาร' : 'ดูเอกสาร'}</span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 transition-transform ${
+                            isExpanded ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Official BORA Call Center 1548 Citizen Manual — Icon Button Grid */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-5">
+            <div className="border-b border-slate-100 pb-3">
+              <h3 className="text-base sm:text-lg font-semibold text-slate-900 flex items-center gap-2">
+                <BookOpen className="w-5 h-5 text-blue-900 shrink-0" />
+                <span>คู่มือปฏิบัติงานและบริการประชาชน (กรมการปกครอง สายด่วน 1548)</span>
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                แตะปุ่มไอคอนเพื่อดูหลักเกณฑ์ เอกสาร ขั้นตอน และค่าธรรมเนียมกลาง หรือเปิดคู่มือต้นฉบับ
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-3 sm:gap-5">
+              {BORA_REGISTRATION_MANUAL.map((cat) => {
+                const meta = MANUAL_CATEGORY_META[cat.id];
+                const CatIcon = meta.icon;
+                const isActive = activeManualCat === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => {
+                      if (isActive) {
+                        setActiveManualCat(null);
+                        setExpandedManualTopicId(null);
+                      } else {
+                        setActiveManualCat(cat.id);
+                        setExpandedManualTopicId(cat.topics[0]?.id ?? null);
+                      }
+                    }}
+                    aria-pressed={isActive}
+                    className="min-h-[44px] flex flex-col items-center justify-start gap-2 py-1 rounded-2xl transition-opacity cursor-pointer group"
+                  >
+                    <span
+                      className={`w-15 h-15 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center transition-all duration-150 ${
+                        meta.bgClass
+                      } ${
+                        isActive
+                          ? 'ring-3 ring-blue-950 ring-offset-2 shadow-md scale-105'
+                          : 'opacity-95 group-hover:opacity-100 group-hover:shadow-md group-hover:-translate-y-0.5'
+                      }`}
+                    >
+                      <CatIcon className="w-7 h-7 sm:w-8 sm:h-8 stroke-[2.1]" />
+                    </span>
+                    <span
+                      className={`text-xs sm:text-sm leading-tight text-center ${
+                        isActive ? 'font-bold text-blue-950' : 'font-semibold text-slate-800'
+                      }`}
+                    >
+                      {meta.shortLabel}
+                    </span>
+                  </button>
+                );
+              })}
+
+              <a
+                href={BORA_MANUAL_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] flex flex-col items-center justify-start gap-2 py-1 rounded-2xl transition-opacity cursor-pointer group"
+              >
+                <span className="w-15 h-15 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center bg-gradient-to-br from-blue-900 to-slate-900 text-amber-300 border border-blue-950 shadow-sm shadow-blue-950/25 transition-all duration-150 opacity-95 group-hover:opacity-100 group-hover:shadow-md group-hover:-translate-y-0.5">
+                  <ExternalLink className="w-7 h-7 sm:w-8 sm:h-8 stroke-[2.1]" />
+                </span>
+                <span className="text-xs sm:text-sm font-semibold text-slate-800 leading-tight text-center">
+                  เว็บ 1548
+                </span>
+              </a>
+            </div>
+
+            {activeManualCategory && (
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm sm:text-base font-semibold text-blue-950">
+                    {activeManualCategory.title}
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveManualCat(null);
+                      setExpandedManualTopicId(null);
+                    }}
+                    className="min-h-[44px] px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    ปิดคู่มือ
+                  </button>
+                </div>
+
+                <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+                  {activeManualCategory.topics.map((topic) => {
+                const open = expandedManualTopicId === topic.id;
+                return (
+                  <div key={topic.id} className="bg-white">
                     <button
                       type="button"
                       onClick={() =>
-                        setExpandedServiceId(isExpanded ? null : service.id)
+                        setExpandedManualTopicId(open ? null : topic.id)
                       }
-                      className="inline-flex items-center gap-1 px-3 py-2 bg-white border border-slate-200 text-slate-700 text-xs font-medium rounded-lg hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+                      aria-expanded={open}
+                      className="w-full min-h-[44px] px-4 py-3.5 flex items-start justify-between gap-3 text-left hover:bg-slate-50/80 transition-colors cursor-pointer"
                     >
-                      <span>{isExpanded ? 'ซ่อนเอกสาร' : 'ดูเอกสาร'}</span>
+                      <div className="space-y-1">
+                        <div className="text-sm sm:text-base font-semibold text-slate-900 leading-snug">
+                          {topic.title}
+                        </div>
+                        <div className="text-xs text-slate-500 tabular-nums">
+                          {topic.feeSummary}
+                        </div>
+                      </div>
                       <ChevronDown
-                        className={`w-3.5 h-3.5 transition-transform ${
-                          isExpanded ? 'rotate-180' : ''
+                        className={`w-4 h-4 text-slate-500 shrink-0 mt-1 transition-transform ${
+                          open ? 'rotate-180' : ''
                         }`}
                       />
                     </button>
+
+                    {open && (
+                      <div className="px-4 pb-4 pt-2 border-t border-slate-100 bg-slate-50/40 space-y-3 text-xs sm:text-sm">
+                        <div>
+                          <div className="font-semibold text-slate-800 mb-1">
+                            หลักเกณฑ์และระยะเวลาตามกฎหมาย
+                          </div>
+                          <p className="text-slate-600 leading-relaxed">
+                            {topic.ruleSummary}
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                          <div>
+                            <div className="font-semibold text-slate-800 mb-1.5">
+                              เอกสารและหลักฐานที่ใช้
+                            </div>
+                            <ul className="space-y-1 text-slate-600">
+                              {topic.docs.map((docItem) => (
+                                <li key={docItem} className="leading-relaxed">
+                                  • {docItem}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+
+                          <div>
+                            <div className="font-semibold text-slate-800 mb-1.5">
+                              ขั้นตอนการติดต่อและค่าธรรมเนียม
+                            </div>
+                            <ol className="space-y-1 text-slate-600 list-decimal list-inside">
+                              {topic.steps.map((step) => (
+                                <li key={step} className="leading-relaxed">
+                                  {step}
+                                </li>
+                              ))}
+                            </ol>
+                            <p className="text-xs font-medium text-blue-900 mt-2 tabular-nums">
+                              ค่าธรรมเนียม: {topic.feeSummary}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="pt-2 border-t border-slate-200/70 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onBookServiceQueue('registration', topic.linkedServiceId)
+                            }
+                            className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 bg-blue-900 text-white text-xs sm:text-sm font-medium rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <span>จองคิวบริการนี้</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
+                );
+              })}
                 </div>
-              );
-            })}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -548,7 +826,7 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
             <div className="border-b border-slate-100 pb-4">
               <h2 className="text-xl font-semibold text-slate-900 flex items-center gap-2">
                 <FileText className="w-5 h-5 text-blue-900" />
-                02. งานการอนุญาตทางปกครองออนไลน์
+                งานการอนุญาตทางปกครองออนไลน์
               </h2>
               <p className="text-sm text-slate-500 mt-1">
                 ยื่นคำขอใหม่หรือต่ออายุใบอนุญาตทางปกครองทั้ง 5 ประเภท พร้อมติดตามผลพิจารณาทุกขั้นตอน
@@ -706,7 +984,7 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
             <div className="border-b border-slate-100 pb-4">
               <h2 className="text-xl font-semibold text-slate-900 flex items-center gap-2">
                 <Scale className="w-5 h-5 text-blue-900" />
-                03. ศูนย์ดำรงธรรมอำเภอ & อำนวยความเป็นธรรม
+                ศูนย์ดำรงธรรมอำเภอ & อำนวยความเป็นธรรม
               </h2>
               <p className="text-sm text-slate-500 mt-1">
                 แจ้งเรื่องร้องเรียน-ร้องทุกข์ พร้อมแนบภาพถ่ายและพิกัด GPS หรือขอนัดไกล่เกลี่ยข้อพิพาททางแพ่ง/อาญา
@@ -1186,7 +1464,7 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
               <div className="border-b border-slate-100 pb-4">
                 <h2 className="text-xl font-semibold text-slate-900 flex items-center gap-2">
                   <CloudRain className="w-5 h-5 text-blue-900" />
-                  04. แจ้งเหตุสาธารณภัยและขอรับความช่วยเหลือ
+                  แจ้งเหตุสาธารณภัยและขอรับความช่วยเหลือ
                 </h2>
                 <p className="text-sm text-slate-500 mt-1">
                   แจ้งภัยพิบัติน้ำท่วม ไฟไหม้ ภัยแล้ง หรือวาตภัย เพื่อประสานขอรับถุงยังชีพและเงินเยียวยา
@@ -1536,7 +1814,7 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
               <div>
                 <h2 className="text-xl font-semibold text-slate-900 flex items-center gap-2">
                   <Briefcase className="w-5 h-5 text-blue-900" />
-                  05. งานสำนักงานอำเภอ (บริหารงานทั่วไป สารบรรณ และการเงิน)
+                  งานสำนักงานอำเภอ (บริหารงานทั่วไป สารบรรณ และการเงิน)
                 </h2>
                 <p className="text-sm text-slate-500 mt-1">
                   ฝ่ายอำนวยการ ที่ว่าการอำเภอปทุมรัตต์ ให้บริการงานสารบรรณกลาง ขอใช้หอประชุมอำเภอ ศูนย์ข้อมูลข่าวสาร พ.ร.บ. 2540 และงานการเงิน/เสมียนตราอำเภอ
@@ -1635,15 +1913,10 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
                   <label className="block text-sm font-medium text-slate-800 mb-1.5">
                     วันที่ต้องการใช้สถานที่ / นัดหมาย (ถ้ามี)
                   </label>
-                  <div className="relative">
-                    <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
-                    <input
-                      type="date"
-                      value={officeTargetDate}
-                      onChange={(e) => setOfficeTargetDate(e.target.value)}
-                      className="w-full pl-10 pr-3.5 py-2.5 border border-slate-300 rounded-lg text-sm tabular-nums"
-                    />
-                  </div>
+                  <ThaiDateField
+                    value={officeTargetDate}
+                    onChange={setOfficeTargetDate}
+                  />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-800 mb-1.5">
@@ -1713,7 +1986,7 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
                           {req.targetDate && (
                             <>
                               <span aria-hidden="true"> · </span>
-                              <span className="tabular-nums">วันที่ {req.targetDate}</span>
+                              <span className="tabular-nums">วันที่ {formatIsoToDayFirst(req.targetDate)}</span>
                             </>
                           )}
                         </div>
