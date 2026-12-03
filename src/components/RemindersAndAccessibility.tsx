@@ -11,13 +11,15 @@ import {
   AlertTriangle,
   ArrowRight,
 } from 'lucide-react';
+import { User } from 'firebase/auth';
+import { collection, deleteDoc, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { DivisionId, SUBDISTRICTS } from '../data/amphoeCatalog';
-import { AppUser, MobileUnitRecord, ReminderRecord } from '../types';
-import { createAppRecord, deleteAppRecord } from '../utils/citizenStore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import { MobileUnitRecord, ReminderRecord } from '../types';
 import { ThaiDateField, formatIsoToDayFirst } from './ThaiDateField';
 
 interface RemindersAndAccessibilityProps {
-  user: AppUser | null;
+  user: User | null;
   reminders: ReminderRecord[];
   mobileUnits: MobileUnitRecord[];
   accessibilityMode: boolean;
@@ -97,27 +99,31 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
       title: (remTitle.trim() || DOC_TYPE_LABEL[docType]).slice(0, 160),
       expiryDate,
       notifyBeforeDays: 60,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     };
     if (remRefNo.trim()) {
       payload.referenceNo = remRefNo.trim().slice(0, 60);
     }
 
     try {
-      await createAppRecord(user, 'reminders', payload);
+      await setDoc(doc(collection(db, 'reminders')), payload);
       setRemTitle('');
       setRemRefNo('');
       setNotice('เพิ่มรายการแจ้งเตือนวันหมดอายุล่วงหน้า 60 วันเรียบร้อยแล้ว');
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'ไม่สามารถเพิ่มรายการแจ้งเตือนได้');
+      setErrMsg('ไม่สามารถเพิ่มรายการแจ้งเตือนได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.CREATE, 'reminders');
     }
   };
 
   const handleDeleteReminder = async (id: string) => {
     if (!user) return;
     try {
-      await deleteAppRecord(user, 'reminders', id);
+      await deleteDoc(doc(db, 'reminders', id));
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'ไม่สามารถลบรายการแจ้งเตือนได้');
+      setErrMsg('ไม่สามารถลบรายการแจ้งเตือนได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.DELETE, `reminders/${id}`);
     }
   };
 
@@ -127,7 +133,7 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
     setNotice(null);
     setErrMsg(null);
     try {
-      await createAppRecord(user, 'mobile_units', {
+      await setDoc(doc(collection(db, 'mobile_units')), {
         userId: user.uid,
         patientName: patientName.trim().slice(0, 120),
         conditionType,
@@ -137,6 +143,8 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
         phone: phone.trim().slice(0, 30),
         preferredDate,
         status: 'requested',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
       setPatientName('');
       setAddress('');
@@ -144,7 +152,8 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
       setNotice('ส่งคำขอนัดหมายหน่วยบริการเคลื่อนที่ถึงบ้านเรียบร้อยแล้ว เจ้าหน้าที่จะติดต่อนัดเวลาอีกครั้ง');
       onSpeakText('ส่งคำขอนัดหมายหน่วยบริการเคลื่อนที่ถึงบ้านเรียบร้อยแล้ว');
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'ไม่สามารถส่งคำขอนัดหมายได้');
+      setErrMsg('ไม่สามารถส่งคำขอนัดหมายได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.CREATE, 'mobile_units');
     }
   };
 

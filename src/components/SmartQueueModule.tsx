@@ -12,13 +12,15 @@ import {
   XCircle,
   Ticket,
 } from 'lucide-react';
+import { User } from 'firebase/auth';
+import { collection, doc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import {
   BRANCH_OPTIONS,
   CIVIC_SERVICES,
   TIME_SLOTS,
 } from '../data/amphoeCatalog';
-import { AppUser, SmartQueueRecord } from '../types';
-import { createAppRecord, updateAppRecord } from '../utils/citizenStore';
+import { db, handleFirestoreError, isPhoneCitizenEmail, OperationType } from '../firebase';
+import { SmartQueueRecord } from '../types';
 import { ThaiDateField, formatIsoToDayFirst } from './ThaiDateField';
 import {
   formatCounterForThaiSpeech,
@@ -26,7 +28,7 @@ import {
 } from '../utils/queueAlert';
 
 interface SmartQueueModuleProps {
-  user: AppUser | null;
+  user: User | null;
   queues: SmartQueueRecord[];
   preselectedServiceId?: string;
   onRequestSignIn: () => void;
@@ -194,7 +196,11 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
 
     const payload: Record<string, unknown> = {
       userId: user.uid,
-      citizenName: (user.displayName || user.email || user.phone || 'ผู้รับบริการ').slice(0, 120),
+      citizenName: (
+        user.displayName ||
+        (!isPhoneCitizenEmail(user.email) ? user.email : '') ||
+        'ผู้รับบริการ'
+      ).slice(0, 120),
       ticketNumber,
       divisionId: selectedService.divisionId,
       serviceId: selectedService.id,
@@ -205,6 +211,8 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
       status: 'waiting',
       preVerifyStatus: 'pending',
       rated: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     };
 
     const assignedCounter =
@@ -220,7 +228,7 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
     }
 
     try {
-      await createAppRecord(user, 'queues', payload);
+      await setDoc(doc(collection(db, 'queues')), payload);
       const counterSuffix = assignedCounter ? ` · ${assignedCounter}` : '';
       setFeedbackMsg(
         `จองคิวสำเร็จ! หมายเลขคิวของคุณคือ ${ticketNumber} (${selectedBranch.name}${counterSuffix})`
@@ -239,7 +247,8 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
         setSelectedCounter(activeAllowedCounters[nextCount % activeAllowedCounters.length]);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'ไม่สามารถออกบัตรคิวได้');
+      setErrorMsg('ไม่สามารถออกบัตรคิวได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.CREATE, 'queues');
     } finally {
       setSubmitting(false);
     }
@@ -248,12 +257,14 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
   const handleCancelQueue = async (queue: SmartQueueRecord) => {
     if (!user) return;
     try {
-      await updateAppRecord(user, 'queues', queue.id, {
+      await updateDoc(doc(db, 'queues', queue.id), {
         status: 'cancelled',
+        updatedAt: serverTimestamp(),
       });
       setFeedbackMsg(`ยกเลิกคิว ${queue.ticketNumber} แล้ว`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'ไม่สามารถยกเลิกคิวได้');
+      setErrorMsg('ไม่สามารถยกเลิกคิวได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.UPDATE, `queues/${queue.id}`);
     }
   };
 
@@ -268,21 +279,24 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
       counterNumber: (queue.counterNumber || 'เคาน์เตอร์ 1').slice(0, 20),
       serviceName: queue.serviceName.slice(0, 160),
       rating: ratingValue,
+      createdAt: serverTimestamp(),
     };
     if (ratingComment.trim()) {
       payload.comment = ratingComment.trim().slice(0, 800);
     }
 
     try {
-      await createAppRecord(user, 'feedback', payload);
-      await updateAppRecord(user, 'queues', queue.id, {
+      await setDoc(doc(collection(db, 'feedback')), payload);
+      await updateDoc(doc(db, 'queues', queue.id), {
         rated: true,
+        updatedAt: serverTimestamp(),
       });
       setRatingQueueId(null);
       setRatingComment('');
       setFeedbackMsg(`ขอบคุณสำหรับคะแนนประเมินเคาน์เตอร์ (${ratingValue}/5 ดาว)`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'ไม่สามารถส่งผลประเมินได้');
+      setErrorMsg('ไม่สามารถส่งผลประเมินได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.CREATE, 'feedback');
     } finally {
       setRatingSubmitting(false);
     }

@@ -12,9 +12,11 @@ import {
   AlertCircle,
   RotateCcw,
 } from 'lucide-react';
+import { User } from 'firebase/auth';
+import { collection, deleteDoc, doc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { DivisionId, DIVISIONS } from '../data/amphoeCatalog';
-import { AppUser, ChecklistItem, SavedChecklistRecord } from '../types';
-import { createAppRecord, deleteAppRecord, updateAppRecord } from '../utils/citizenStore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import { ChecklistItem, SavedChecklistRecord } from '../types';
 
 interface SmartAssistantResponse {
   title: string;
@@ -31,7 +33,7 @@ interface SmartAssistantResponse {
 }
 
 interface SmartAssistantModuleProps {
-  user: AppUser | null;
+  user: User | null;
   savedChecklists: SavedChecklistRecord[];
   onRequestSignIn: () => void;
   onNavigateToDivision: (divisionId: DivisionId) => void;
@@ -199,7 +201,7 @@ export const SmartAssistantModule: React.FC<SmartAssistantModuleProps> = ({
 
     setSaving(true);
     try {
-      await createAppRecord(user, 'checklists', {
+      await setDoc(doc(collection(db, 'checklists')), {
         userId: user.uid,
         title: result.title.slice(0, 200),
         question: question.trim().slice(0, 500),
@@ -209,10 +211,13 @@ export const SmartAssistantModule: React.FC<SmartAssistantModuleProps> = ({
           note: item.note || '',
           checked: item.checked,
         })),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
       setSaveSuccess('บันทึก Checklist ส่วนตัวเรียบร้อยแล้ว');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'ไม่สามารถบันทึก Checklist ได้');
+      setError('ไม่สามารถบันทึก Checklist ได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.CREATE, 'checklists');
     } finally {
       setSaving(false);
     }
@@ -224,20 +229,23 @@ export const SmartAssistantModule: React.FC<SmartAssistantModuleProps> = ({
       item.id === itemId ? { ...item, checked: !item.checked } : item
     );
     try {
-      await updateAppRecord(user, 'checklists', checklist.id, {
+      await updateDoc(doc(db, 'checklists', checklist.id), {
         items: updatedItems,
+        updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'ไม่สามารถอัปเดต Checklist ได้');
+      setError('ไม่สามารถอัปเดต Checklist ได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.UPDATE, `checklists/${checklist.id}`);
     }
   };
 
   const deleteSavedChecklist = async (id: string) => {
     if (!user) return;
     try {
-      await deleteAppRecord(user, 'checklists', id);
+      await deleteDoc(doc(db, 'checklists', id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'ไม่สามารถลบ Checklist ได้');
+      setError('ไม่สามารถลบ Checklist ได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.DELETE, `checklists/${id}`);
     }
   };
 

@@ -1,7 +1,7 @@
 # Amphoe Buddy Firestore Security Specification
 
 ## 1. Data Invariants
-1. **Verified Google Identity**: All standard reads/writes require `request.auth != null && request.auth.token.email_verified == true`.
+1. **Verified Identity & Phone-Mapped Citizen Auth**: All standard reads/writes require `isSignedIn()`, which permits either `request.auth.token.email_verified == true` (Google Sign-In) or a Firebase `password` account whose synthetic email strictly matches `^tel_[0-9]{9,10}@citizen\\.phatumrat\\.local$`. Admin and officer privileges (`isBootstrappedAdmin()`, `isAdmin()`) strictly mandate `request.auth.token.email_verified == true`.
 2. **Owner & Admin Isolation**: Citizens can only read, list, create, and perform bounded updates on their own records (`userId == request.auth.uid`), while Bootstrapped Admins (`yaporn1530777@gmail.com` and UID `tQlX67HvNnR5Jj2dEOAgMM7tEtt1`) and designated District Officers (`isAdmin()`) can review, verify documents, advance queue tickets, manage user roles, and update case/permit statuses.
 3. **Self-Role Escalation Prevention**: Users cannot assign themselves `role: 'officer'` on `/users/{userId}` creation or update; only `'citizen'` is allowed for non-admin creation and `role` is immutable by non-admins.
 4. **Anonymous Security Tip Privacy**: `/security_tips/{tipId}` forbids storing `userId`, `email`, or reporter PII. Citizens can submit tips with `isAnonymous == true`, and only District Security Officers (`isAdmin()`) can list, read, or update tip statuses.

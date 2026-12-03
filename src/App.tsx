@@ -1,7 +1,9 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   User,
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   updateProfile,
@@ -44,23 +46,16 @@ import {
   db,
   googleProvider,
   handleFirestoreError,
+  isAuthorizedFirebaseUser,
   isBootstrappedAdminUser,
+  isPhoneCitizenEmail,
+  normalizePhoneDigits,
   OperationType,
+  phoneToCitizenEmail,
 } from './firebase';
 import { BRANCH_OPTIONS, DivisionId } from './data/amphoeCatalog';
 import { triggerQueueCallAlert, unlockQueueAudio } from './utils/queueAlert';
 import {
-  fetchCitizenState,
-  fetchOfficerLocalState,
-  LocalCitizenSession,
-  loginCitizenSession,
-  logoutCitizenSession,
-  registerCitizenSession,
-  subscribeLocalStoreChanged,
-  updateCitizenProfile,
-} from './utils/citizenStore';
-import {
-  AppUser,
   CounterFeedbackRecord,
   DamrongdhamaRecord,
   DisasterReportRecord,
@@ -106,7 +101,6 @@ function sortByCreatedDesc<T extends { createdAt?: { toMillis?: () => number } }
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
-  const [localCitizenSession, setLocalCitizenSession] = useState<LocalCitizenSession | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -134,7 +128,7 @@ export default function App() {
   const [savedChecklists, setSavedChecklists] = useState<SavedChecklistRecord[]>([]);
   const [officeRequests, setOfficeRequests] = useState<OfficeRequestRecord[]>([]);
 
-  // Admin/officer-scoped live collections (Firestore + server-persisted citizen records)
+  // Admin/officer-scoped live collections
   const [allQueues, setAllQueues] = useState<SmartQueueRecord[]>([]);
   const [allPermits, setAllPermits] = useState<PermitRecord[]>([]);
   const [allDamrong, setAllDamrong] = useState<DamrongdhamaRecord[]>([]);
@@ -145,17 +139,6 @@ export default function App() {
   const [allFeedback, setAllFeedback] = useState<CounterFeedbackRecord[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfileRecord[]>([]);
   const [securityTips, setSecurityTips] = useState<SecurityTipRecord[]>([]);
-
-  const [officerLocalQueues, setOfficerLocalQueues] = useState<SmartQueueRecord[]>([]);
-  const [officerLocalPermits, setOfficerLocalPermits] = useState<PermitRecord[]>([]);
-  const [officerLocalDamrong, setOfficerLocalDamrong] = useState<DamrongdhamaRecord[]>([]);
-  const [officerLocalDisasters, setOfficerLocalDisasters] = useState<DisasterReportRecord[]>([]);
-  const [officerLocalMobileUnits, setOfficerLocalMobileUnits] = useState<MobileUnitRecord[]>([]);
-  const [officerLocalOfficeRequests, setOfficerLocalOfficeRequests] = useState<OfficeRequestRecord[]>([]);
-  const [officerLocalStatusRequests, setOfficerLocalStatusRequests] = useState<StatusRequestRecord[]>([]);
-  const [officerLocalFeedback, setOfficerLocalFeedback] = useState<CounterFeedbackRecord[]>([]);
-  const [officerLocalUsers, setOfficerLocalUsers] = useState<UserProfileRecord[]>([]);
-  const [officerLocalTips, setOfficerLocalTips] = useState<SecurityTipRecord[]>([]);
 
   // Real-time queue call sound & vibration alerts
   const [queueSoundEnabled, setQueueSoundEnabled] = useState<boolean>(() => {
@@ -179,26 +162,8 @@ export default function App() {
   const queuesInitializedRef = useRef(false);
   const alertedCallKeysRef = useRef<Set<string>>(new Set());
 
+  const isAuthorized = isAuthorizedFirebaseUser(user);
   const isAdmin = isBootstrappedAdminUser(user);
-
-  const appUser: AppUser | null =
-    user && user.emailVerified
-      ? {
-          uid: user.uid,
-          displayName: registeredDisplayName || user.displayName || user.email || 'ผู้ใช้งาน',
-          email: user.email,
-          mode: 'firebase',
-          emailVerified: user.emailVerified,
-        }
-      : localCitizenSession
-      ? {
-          uid: localCitizenSession.uid,
-          displayName: localCitizenSession.displayName,
-          phone: localCitizenSession.phone,
-          mode: 'citizen_local',
-          token: localCitizenSession.token,
-        }
-      : null;
 
   // Sync Accessibility class & language on <html>
   useEffect(() => {
@@ -285,16 +250,16 @@ export default function App() {
         setReviewingPdpa(false);
       }
 
-      if (currentUser && currentUser.emailVerified) {
+      if (isAuthorizedFirebaseUser(currentUser)) {
         const pendingReg = pendingRegistrationRef.current;
         pendingRegistrationRef.current = null;
 
-        const userRef = doc(db, 'users', currentUser.uid);
-        const contactRef = doc(db, 'users', currentUser.uid, 'private', 'contact');
+        const userRef = doc(db, 'users', currentUser!.uid);
+        const contactRef = doc(db, 'users', currentUser!.uid, 'private', 'contact');
         try {
           if (pendingReg?.fullName) {
             try {
-              await updateProfile(currentUser, {
+              await updateProfile(currentUser!, {
                 displayName: pendingReg.fullName.slice(0, 120),
               });
             } catch {
@@ -304,37 +269,40 @@ export default function App() {
 
           const snap = await getDoc(userRef);
           const isBootAdmin = isBootstrappedAdminUser(currentUser);
+          const fallbackEmail = !isPhoneCitizenEmail(currentUser!.email)
+            ? currentUser!.email
+            : undefined;
           const resolvedDisplayName = (
             pendingReg?.fullName ||
             (snap.exists() ? (snap.data()?.displayName as string | undefined) : undefined) ||
-            currentUser.displayName ||
-            currentUser.email ||
-            'ผู้ใช้งาน'
+            currentUser!.displayName ||
+            fallbackEmail ||
+            'ประชาชนผู้รับบริการ'
           ).slice(0, 120);
 
           setRegisteredDisplayName(resolvedDisplayName);
 
           if (!snap.exists()) {
             const profilePayload: Record<string, unknown> = {
-              uid: currentUser.uid,
+              uid: currentUser!.uid,
               displayName: resolvedDisplayName,
               role: isBootAdmin ? 'officer' : 'citizen',
               accessibilityMode: false,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             };
-            if (currentUser.photoURL) {
-              profilePayload.photoURL = currentUser.photoURL.slice(0, 500);
+            if (currentUser!.photoURL) {
+              profilePayload.photoURL = currentUser!.photoURL.slice(0, 500);
             }
             await setDoc(userRef, profilePayload);
 
             const contactPayload: Record<string, unknown> = {
-              uid: currentUser.uid,
-              email: (currentUser.email || '').slice(0, 160),
+              uid: currentUser!.uid,
+              email: (currentUser!.email || phoneToCitizenEmail(pendingReg?.phone || '')).slice(0, 160),
               updatedAt: serverTimestamp(),
             };
             if (pendingReg?.phone) {
-              contactPayload.phone = pendingReg.phone.slice(0, 30);
+              contactPayload.phone = normalizePhoneDigits(pendingReg.phone).slice(0, 30);
             }
             await setDoc(contactRef, contactPayload);
           } else {
@@ -357,28 +325,30 @@ export default function App() {
             }
 
             if (pendingReg?.phone) {
+              const cleanPhone = normalizePhoneDigits(pendingReg.phone).slice(0, 30);
               const contactSnap = await getDoc(contactRef);
               if (!contactSnap.exists()) {
                 await setDoc(contactRef, {
-                  uid: currentUser.uid,
-                  email: (currentUser.email || '').slice(0, 160),
-                  phone: pendingReg.phone.slice(0, 30),
+                  uid: currentUser!.uid,
+                  email: (currentUser!.email || '').slice(0, 160),
+                  phone: cleanPhone,
                   updatedAt: serverTimestamp(),
                 });
               } else {
                 await updateDoc(contactRef, {
-                  email: (currentUser.email || (contactSnap.data()?.email as string) || '').slice(
-                    0,
-                    160
-                  ),
-                  phone: pendingReg.phone.slice(0, 30),
+                  email: (
+                    currentUser!.email ||
+                    (contactSnap.data()?.email as string) ||
+                    ''
+                  ).slice(0, 160),
+                  phone: cleanPhone,
                   updatedAt: serverTimestamp(),
                 });
               }
             }
           }
         } catch (err) {
-          handleFirestoreError(err, OperationType.GET, `users/${currentUser.uid}`);
+          handleFirestoreError(err, OperationType.GET, `users/${currentUser!.uid}`);
         }
       } else {
         setRegisteredDisplayName(null);
@@ -396,82 +366,46 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Attach user-scoped real-time listeners for Firebase users OR poll server state for local phone-registered citizens
+  // Attach user-scoped real-time Firestore listeners once authenticated
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user || !isAuthorized) return;
 
-    if (user && user.emailVerified) {
-      const uid = user.uid;
-      const unsubs: Array<() => void> = [];
+    const uid = user.uid;
+    const unsubs: Array<() => void> = [];
 
-      const listenUserCollection = <T extends { id: string }>(
-        colName: string,
-        setter: React.Dispatch<React.SetStateAction<T[]>>
-      ) => {
-        const q = query(collection(db, colName), where('userId', '==', uid));
-        const u = onSnapshot(
-          q,
-          (snap) => {
-            const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as T));
-            setter(sortByCreatedDesc(items as Array<T & { createdAt?: { toMillis?: () => number } }>));
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, colName)
-        );
-        unsubs.push(u);
-      };
+    const listenUserCollection = <T extends { id: string }>(
+      colName: string,
+      setter: React.Dispatch<React.SetStateAction<T[]>>
+    ) => {
+      const q = query(collection(db, colName), where('userId', '==', uid));
+      const u = onSnapshot(
+        q,
+        (snap) => {
+          const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as T));
+          setter(sortByCreatedDesc(items as Array<T & { createdAt?: { toMillis?: () => number } }>));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, colName)
+      );
+      unsubs.push(u);
+    };
 
-      listenUserCollection<SmartQueueRecord>('queues', setQueues);
-      listenUserCollection<PermitRecord>('permits', setPermits);
-      listenUserCollection<DamrongdhamaRecord>('damrongdhama', setDamrongCases);
-      listenUserCollection<DisasterReportRecord>('disasters', setDisasters);
-      listenUserCollection<ReminderRecord>('reminders', setReminders);
-      listenUserCollection<MobileUnitRecord>('mobile_units', setMobileUnits);
-      listenUserCollection<SavedChecklistRecord>('checklists', setSavedChecklists);
-      listenUserCollection<OfficeRequestRecord>('office_requests', setOfficeRequests);
+    listenUserCollection<SmartQueueRecord>('queues', setQueues);
+    listenUserCollection<PermitRecord>('permits', setPermits);
+    listenUserCollection<DamrongdhamaRecord>('damrongdhama', setDamrongCases);
+    listenUserCollection<DisasterReportRecord>('disasters', setDisasters);
+    listenUserCollection<ReminderRecord>('reminders', setReminders);
+    listenUserCollection<MobileUnitRecord>('mobile_units', setMobileUnits);
+    listenUserCollection<SavedChecklistRecord>('checklists', setSavedChecklists);
+    listenUserCollection<OfficeRequestRecord>('office_requests', setOfficeRequests);
 
-      return () => {
-        unsubs.forEach((u) => u());
-      };
-    }
-
-    if (localCitizenSession?.token) {
-      let cancelled = false;
-      const syncCitizen = async () => {
-        try {
-          const data = await fetchCitizenState(localCitizenSession.token);
-          if (cancelled) return;
-          setQueues(sortByCreatedDesc(data.collections.queues));
-          setPermits(sortByCreatedDesc(data.collections.permits));
-          setDamrongCases(sortByCreatedDesc(data.collections.damrongdhama));
-          setDisasters(sortByCreatedDesc(data.collections.disasters));
-          setReminders(sortByCreatedDesc(data.collections.reminders));
-          setMobileUnits(sortByCreatedDesc(data.collections.mobile_units));
-          setSavedChecklists(sortByCreatedDesc(data.collections.checklists));
-          setOfficeRequests(sortByCreatedDesc(data.collections.office_requests));
-        } catch {
-          // Keep current state on transient network error
-        }
-      };
-
-      void syncCitizen();
-      const unsubLocal = subscribeLocalStoreChanged(() => {
-        void syncCitizen();
-      });
-      const interval = window.setInterval(() => {
-        void syncCitizen();
-      }, 3000);
-
-      return () => {
-        cancelled = true;
-        unsubLocal();
-        window.clearInterval(interval);
-      };
-    }
-  }, [authReady, user, localCitizenSession]);
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, user, isAuthorized]);
 
   // Detect real-time officer queue calls (status -> 'called' or re-called) and trigger sound/vibration alert
   useEffect(() => {
-    if (!appUser || (appUser.mode === 'firebase' && !appUser.emailVerified)) {
+    if (!user || !isAuthorized) {
       prevQueueSigRef.current = {};
       queuesInitializedRef.current = false;
       alertedCallKeysRef.current.clear();
@@ -528,7 +462,8 @@ export default function App() {
     }
   }, [
     queues,
-    appUser,
+    user,
+    isAuthorized,
     pdpaAccepted,
     reviewingPdpa,
     queueSoundEnabled,
@@ -536,26 +471,6 @@ export default function App() {
     lang,
     speakText,
   ]);
-
-  const refreshOfficerLocalData = useCallback(async () => {
-    if (!isAdmin || !auth.currentUser) return;
-    try {
-      const idToken = await auth.currentUser.getIdToken();
-      const data = await fetchOfficerLocalState(idToken);
-      setOfficerLocalQueues(data.collections.queues);
-      setOfficerLocalPermits(data.collections.permits);
-      setOfficerLocalDamrong(data.collections.damrongdhama);
-      setOfficerLocalDisasters(data.collections.disasters);
-      setOfficerLocalMobileUnits(data.collections.mobile_units);
-      setOfficerLocalOfficeRequests(data.collections.office_requests);
-      setOfficerLocalStatusRequests(data.collections.status_requests);
-      setOfficerLocalFeedback(data.collections.feedback);
-      setOfficerLocalTips(data.collections.security_tips);
-      setOfficerLocalUsers(data.users);
-    } catch {
-      // Non-fatal if server local store fetch fails temporarily
-    }
-  }, [isAdmin]);
 
   // Attach admin-scoped listeners only when user is verified bootstrapped admin and viewing officer tab
   useEffect(() => {
@@ -589,125 +504,164 @@ export default function App() {
 
     const usersUnsub = onSnapshot(
       collection(db, 'users'),
-      (snap) => {
-        const items = snap.docs.map(
+      async (snap) => {
+        const baseItems = snap.docs.map(
           (d) => ({ ...(d.data() as UserProfileRecord), uid: d.id })
         );
-        setAllUsers(sortByCreatedDesc(items));
+        const enriched = await Promise.all(
+          baseItems.map(async (u) => {
+            try {
+              const contactSnap = await getDoc(doc(db, 'users', u.uid, 'private', 'contact'));
+              const phone = contactSnap.exists()
+                ? (contactSnap.data()?.phone as string | undefined)
+                : undefined;
+              return phone ? { ...u, phone } : u;
+            } catch {
+              return u;
+            }
+          })
+        );
+        setAllUsers(sortByCreatedDesc(enriched));
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'users')
     );
     unsubs.push(usersUnsub);
 
-    void refreshOfficerLocalData();
-    const localTimer = window.setInterval(() => {
-      void refreshOfficerLocalData();
-    }, 4000);
-
     return () => {
       unsubs.forEach((u) => u());
-      window.clearInterval(localTimer);
     };
-  }, [authReady, isAdmin, view, refreshOfficerLocalData]);
+  }, [authReady, isAdmin, view]);
 
-  const performGoogleSignIn = async (registration?: RegistrationDetails) => {
+  const mapFirebaseAuthError = (err: unknown, context: 'login' | 'register' | 'google'): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+
+    if (code === 'auth/operation-not-allowed') {
+      return lang === 'en'
+        ? 'Email/Password sign-in is not enabled in Firebase Console yet. Please enable Authentication > Sign-in method > Email/Password.'
+        : 'ระบบยังไม่ได้เปิดใช้งานการลงทะเบียนด้วย Email/Password ใน Firebase Console กรุณาให้ผู้ดูแลระบบเปิดที่ Authentication > Sign-in method > Email/Password';
+    }
+    if (code === 'auth/email-already-in-use') {
+      return lang === 'en'
+        ? 'This phone number is already registered. Please sign in with your password.'
+        : 'เบอร์โทรศัพท์นี้ถูกลงทะเบียนไว้แล้ว กรุณาเข้าสู่ระบบด้วยเบอร์โทรศัพท์และรหัสผ่าน';
+    }
+    if (code === 'auth/weak-password') {
+      return lang === 'en'
+        ? 'Password must be at least 6 characters.'
+        : 'รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษร';
+    }
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found' ||
+      code === 'auth/invalid-email'
+    ) {
+      return lang === 'en'
+        ? 'Invalid phone number or password. Please register first if you do not have an account.'
+        : 'เบอร์โทรศัพท์หรือรหัสผ่านไม่ถูกต้อง (หากยังไม่เคยลงทะเบียน กรุณากดปุ่มลงทะเบียน)';
+    }
+    if (code === 'auth/too-many-requests') {
+      return lang === 'en'
+        ? 'Too many failed attempts. Please wait a moment and try again.'
+        : 'ทำรายการบ่อยหรือกรอกรหัสผ่านผิดหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้ง';
+    }
+    if (code === 'auth/user-disabled') {
+      return lang === 'en'
+        ? 'This account has been disabled. Please contact district staff.'
+        : 'บัญชีผู้ใช้งานนี้ถูกระงับชั่วคราว กรุณาติดต่อเจ้าหน้าที่อำเภอ';
+    }
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      return lang === 'en'
+        ? `This domain (${host}) is not authorized in Firebase Auth. Please refresh and try again or authorize the domain in Firebase Console.`
+        : `โดเมนนี้ (${host}) ยังไม่ได้รับอนุญาตในระบบ Firebase Auth กรุณารีเฟรชหน้าเว็บแล้วลองใหม่ หรือเพิ่มโดเมนใน Firebase Console`;
+    }
+    if (code === 'auth/popup-blocked') {
+      return lang === 'en'
+        ? 'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.'
+        : 'เบราว์เซอร์บล็อกหน้าต่างเข้าสู่ระบบ Google กรุณาอนุญาต Popup สำหรับเว็บไซต์นี้แล้วลองใหม่อีกครั้ง';
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return lang === 'en'
+        ? 'You closed the sign-in window before completing authentication. Please try again.'
+        : 'คุณปิดหน้าต่างเข้าสู่ระบบก่อนดำเนินการเสร็จสิ้น กรุณากดปุ่มเข้าสู่ระบบใหม่อีกครั้ง';
+    }
+
+    if (err instanceof Error && err.message) {
+      return err.message;
+    }
+    if (context === 'register') {
+      return lang === 'en'
+        ? 'Unable to register citizen profile.'
+        : 'ไม่สามารถลงทะเบียนผู้ใช้งานได้ กรุณาลองใหม่อีกครั้ง';
+    }
+    if (context === 'login') {
+      return lang === 'en'
+        ? 'Unable to sign in with phone number and password.'
+        : 'ไม่สามารถเข้าสู่ระบบด้วยเบอร์โทรศัพท์และรหัสผ่านได้';
+    }
+    return lang === 'en'
+      ? 'Unable to sign in with Google.'
+      : 'ไม่สามารถเข้าสู่ระบบด้วย Google ได้';
+  };
+
+  const handleGoogleSignIn = async () => {
     setAuthError(null);
     setSigningIn(true);
     lastUidRef.current = null;
-    pendingRegistrationRef.current = registration ?? null;
+    pendingRegistrationRef.current = null;
     setPdpaAccepted(false);
     setReviewingPdpa(false);
     try {
       await signInWithPopup(auth, googleProvider);
-      setLocalCitizenSession(null);
     } catch (err: unknown) {
-      pendingRegistrationRef.current = null;
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code)
-          : '';
-      if (code === 'auth/unauthorized-domain') {
-        const host = typeof window !== 'undefined' ? window.location.hostname : '';
-        setAuthError(
-          lang === 'en'
-            ? `This domain (${host}) is not authorized in Firebase Auth. Please refresh and try again or authorize the domain in Firebase Console.`
-            : `โดเมนนี้ (${host}) ยังไม่ได้รับอนุญาตในระบบ Firebase Auth กรุณารีเฟรชหน้าเว็บแล้วลองใหม่ หรือเพิ่มโดเมนใน Firebase Console`
-        );
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError(
-          lang === 'en'
-            ? 'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.'
-            : 'เบราว์เซอร์บล็อกหน้าต่างเข้าสู่ระบบ Google กรุณาอนุญาต Popup สำหรับเว็บไซต์นี้แล้วลองใหม่อีกครั้ง'
-        );
-      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setAuthError(
-          lang === 'en'
-            ? 'You closed the sign-in window before completing authentication. Please try again.'
-            : 'คุณปิดหน้าต่างเข้าสู่ระบบก่อนดำเนินการเสร็จสิ้น กรุณากดปุ่มเข้าสู่ระบบใหม่อีกครั้ง'
-        );
-      } else {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : lang === 'en'
-              ? 'Unable to sign in with Google.'
-              : 'ไม่สามารถเข้าสู่ระบบด้วย Google ได้';
-        setAuthError(msg);
-      }
+      setAuthError(mapFirebaseAuthError(err, 'google'));
     } finally {
       setSigningIn(false);
     }
   };
 
-  const handleGoogleSignIn = () => performGoogleSignIn();
-
-  // Phone + Password Sign-In for registered citizens
+  // Phone + Password Sign-In via Firebase Auth Email/Password mapped deterministically from phone digits
   const handleCitizenSignIn = async (details: CitizenLoginDetails) => {
     setAuthError(null);
     setSigningIn(true);
     lastUidRef.current = null;
     pendingRegistrationRef.current = null;
+    setPdpaAccepted(false);
+    setReviewingPdpa(false);
     try {
-      const session = await loginCitizenSession(details);
-      setLocalCitizenSession(session);
-      setRegisteredDisplayName(session.displayName);
-      setAccessibilityMode(Boolean(session.accessibilityMode));
-      setPdpaAccepted(Boolean(session.pdpaAccepted));
-      setReviewingPdpa(false);
+      await signInWithEmailAndPassword(auth, phoneToCitizenEmail(details.phone), details.password);
     } catch (err: unknown) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : lang === 'en'
-            ? 'Unable to sign in with phone number and password.'
-            : 'ไม่สามารถเข้าสู่ระบบด้วยเบอร์โทรศัพท์และรหัสผ่านได้'
-      );
+      setAuthError(mapFirebaseAuthError(err, 'login'));
     } finally {
       setSigningIn(false);
     }
   };
 
-  // Direct Name + Phone + Password registration -> proceeds straight to PDPA notice without Google verification
+  // Direct Name + Phone + Password registration via Firebase Auth -> proceeds straight to PDPA notice without Google verification
   const handleRegisterCitizen = async (details: RegistrationDetails) => {
     setAuthError(null);
     setSigningIn(true);
     lastUidRef.current = null;
-    pendingRegistrationRef.current = null;
+    pendingRegistrationRef.current = {
+      fullName: details.fullName.trim().slice(0, 120),
+      phone: normalizePhoneDigits(details.phone),
+      password: details.password,
+    };
+    setPdpaAccepted(false);
+    setReviewingPdpa(false);
     try {
-      const session = await registerCitizenSession(details);
-      setLocalCitizenSession(session);
-      setRegisteredDisplayName(session.displayName);
-      setAccessibilityMode(Boolean(session.accessibilityMode));
-      setPdpaAccepted(false);
-      setReviewingPdpa(false);
-    } catch (err: unknown) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : lang === 'en'
-            ? 'Unable to register citizen profile.'
-            : 'ไม่สามารถลงทะเบียนผู้ใช้งานได้ กรุณาลองใหม่อีกครั้ง'
+      await createUserWithEmailAndPassword(
+        auth,
+        phoneToCitizenEmail(details.phone),
+        details.password
       );
+    } catch (err: unknown) {
+      pendingRegistrationRef.current = null;
+      setAuthError(mapFirebaseAuthError(err, 'register'));
     } finally {
       setSigningIn(false);
     }
@@ -752,10 +706,6 @@ export default function App() {
   const handleSignOut = async () => {
     lastUidRef.current = null;
     pendingRegistrationRef.current = null;
-    if (localCitizenSession?.token) {
-      void logoutCitizenSession(localCitizenSession.token);
-      setLocalCitizenSession(null);
-    }
     setRegisteredDisplayName(null);
     setPdpaAccepted(false);
     setReviewingPdpa(false);
@@ -780,7 +730,7 @@ export default function App() {
     if (next) {
       speakText(t.a11ySpoken);
     }
-    if (user && user.emailVerified) {
+    if (user && isAuthorized) {
       try {
         await updateDoc(doc(db, 'users', user.uid), {
           accessibilityMode: next,
@@ -788,12 +738,6 @@ export default function App() {
         });
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
-      }
-    } else if (localCitizenSession?.token) {
-      try {
-        await updateCitizenProfile(localCitizenSession.token, { accessibilityMode: next });
-      } catch {
-        // Ignore non-fatal sync failures
       }
     }
   };
@@ -841,12 +785,9 @@ export default function App() {
   const handleAcceptPdpa = () => {
     setPdpaAccepted(true);
     setReviewingPdpa(false);
-    if (localCitizenSession?.token) {
-      void updateCitizenProfile(localCitizenSession.token, { pdpaAccepted: true }).catch(() => {});
-    }
   };
 
-  if (!authReady && !localCitizenSession) {
+  if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-4 px-4 text-center">
         <img
@@ -863,7 +804,7 @@ export default function App() {
     );
   }
 
-  if (!appUser) {
+  if (!user || !isAuthorized) {
     return (
       <LoginScreen
         onCitizenSignIn={handleCitizenSignIn}
@@ -880,7 +821,10 @@ export default function App() {
   }
 
   const effectiveDisplayName =
-    registeredDisplayName || appUser.displayName || appUser.email || appUser.phone || undefined;
+    registeredDisplayName ||
+    user.displayName ||
+    (!isPhoneCitizenEmail(user.email) ? user.email : undefined) ||
+    'ผู้ใช้งาน';
 
   if (!pdpaAccepted || reviewingPdpa) {
     return (
@@ -979,7 +923,7 @@ export default function App() {
 
           {/* Zone 3: 1 primary action */}
           <div className="flex items-center gap-3 shrink-0">
-            {appUser ? (
+            {user && isAuthorized ? (
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -1294,7 +1238,7 @@ export default function App() {
 
         {view === 'queue' && (
           <SmartQueueModule
-            user={appUser}
+            user={isAuthorized ? user : null}
             queues={queues}
             preselectedServiceId={preselectedServiceId}
             onRequestSignIn={handleGoogleSignIn}
@@ -1328,7 +1272,7 @@ export default function App() {
 
         {view === 'divisions' && (
           <DivisionsHub
-            user={appUser}
+            user={isAuthorized ? user : null}
             activeDivision={activeDivision}
             onChangeDivision={setActiveDivision}
             onBookServiceQueue={handleBookServiceQueue}
@@ -1342,7 +1286,7 @@ export default function App() {
 
         {view === 'assistant' && (
           <SmartAssistantModule
-            user={appUser}
+            user={isAuthorized ? user : null}
             savedChecklists={savedChecklists}
             onRequestSignIn={handleGoogleSignIn}
             onNavigateToDivision={(divId) => {
@@ -1356,7 +1300,7 @@ export default function App() {
 
         {view === 'reminders' && (
           <RemindersAndAccessibility
-            user={appUser}
+            user={isAuthorized ? user : null}
             reminders={reminders}
             mobileUnits={mobileUnits}
             accessibilityMode={accessibilityMode}
@@ -1370,21 +1314,19 @@ export default function App() {
 
         {view === 'officer' && isAdmin && user && (
           <OfficerConsole
-            queues={sortByCreatedDesc([...allQueues, ...officerLocalQueues])}
-            permits={sortByCreatedDesc([...allPermits, ...officerLocalPermits])}
-            damrongCases={sortByCreatedDesc([...allDamrong, ...officerLocalDamrong])}
-            disasters={sortByCreatedDesc([...allDisasters, ...officerLocalDisasters])}
-            mobileUnits={sortByCreatedDesc([...allMobileUnits, ...officerLocalMobileUnits])}
-            securityTips={sortByCreatedDesc([...securityTips, ...officerLocalTips])}
-            officeRequests={sortByCreatedDesc([...allOfficeRequests, ...officerLocalOfficeRequests])}
-            statusRequests={sortByCreatedDesc([...allStatusRequests, ...officerLocalStatusRequests])}
-            feedbackList={sortByCreatedDesc([...allFeedback, ...officerLocalFeedback])}
-            usersList={sortByCreatedDesc([...allUsers, ...officerLocalUsers])}
+            queues={allQueues}
+            permits={allPermits}
+            damrongCases={allDamrong}
+            disasters={allDisasters}
+            mobileUnits={allMobileUnits}
+            securityTips={securityTips}
+            officeRequests={allOfficeRequests}
+            statusRequests={allStatusRequests}
+            feedbackList={allFeedback}
+            usersList={allUsers}
             currentUserUid={user.uid}
             currentUserEmail={user.email || ''}
             onBackToHome={() => setView('overview')}
-            getAdminIdToken={async () => (auth.currentUser ? auth.currentUser.getIdToken() : null)}
-            onRefreshLocalOfficerData={refreshOfficerLocalData}
           />
         )}
       </main>

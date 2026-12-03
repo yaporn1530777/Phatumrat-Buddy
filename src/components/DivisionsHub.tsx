@@ -39,19 +39,20 @@ import {
   PERMIT_CATEGORIES,
   SUBDISTRICTS,
 } from '../data/amphoeCatalog';
+import { User } from 'firebase/auth';
+import { collection, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import {
-  AppUser,
   DamrongdhamaRecord,
   DisasterReportRecord,
   OfficeRequestRecord,
   PermitRecord,
 } from '../types';
-import { createAppRecord } from '../utils/citizenStore';
+import { db, handleFirestoreError, isPhoneCitizenEmail, OperationType } from '../firebase';
 import { compressImageToDataUrl } from '../utils/imageCompress';
 import { ThaiDateField, formatIsoToDayFirst } from './ThaiDateField';
 
 interface DivisionsHubProps {
-  user: AppUser | null;
+  user: User | null;
   activeDivision: DivisionId;
   onChangeDivision: (div: DivisionId) => void;
   onBookServiceQueue: (divisionId: DivisionId, serviceId: string) => void;
@@ -288,21 +289,29 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
     setSubmitting(true);
     setNotice(null);
     setErrMsg(null);
+    const citizenDisplayName = (
+      user.displayName ||
+      (!isPhoneCitizenEmail(user.email) ? user.email : '') ||
+      'ผู้ยื่นคำขอ'
+    ).slice(0, 120);
     try {
-      await createAppRecord(user, 'permits', {
+      await setDoc(doc(collection(db, 'permits')), {
         userId: user.uid,
-        applicantName: (user.displayName || user.email || user.phone || 'ผู้ยื่นคำขอ').slice(0, 120),
+        applicantName: citizenDisplayName,
         permitCategory,
         requestType: permitReqType,
         subjectTitle: permitTitle.trim().slice(0, 160),
         details: permitDetails.trim().slice(0, 1500),
         status: 'submitted',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
       setPermitTitle('');
       setPermitDetails('');
       setNotice('ยื่นคำขออนุญาตทางปกครองเรียบร้อยแล้ว สามารถติดตามสถานะได้ทันที');
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'ไม่สามารถยื่นคำขอได้');
+      setErrMsg('ไม่สามารถยื่นคำขอได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.CREATE, 'permits');
     } finally {
       setSubmitting(false);
     }
@@ -314,14 +323,21 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
     setSubmitting(true);
     setNotice(null);
     setErrMsg(null);
+    const citizenDisplayName = (
+      user.displayName ||
+      (!isPhoneCitizenEmail(user.email) ? user.email : '') ||
+      'ผู้ร้องเรียน'
+    ).slice(0, 120);
     const payload: Record<string, unknown> = {
       userId: user.uid,
-      reporterName: (user.displayName || user.email || user.phone || 'ผู้ร้องเรียน').slice(0, 120),
+      reporterName: citizenDisplayName,
       caseType,
       category: caseCategory.slice(0, 80),
       topic: caseTopic.trim().slice(0, 160),
       description: caseDesc.trim().slice(0, 2000),
       status: 'received',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     };
     if (caseGps) {
       payload.gpsLat = caseGps.lat;
@@ -335,7 +351,7 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
     }
 
     try {
-      await createAppRecord(user, 'damrongdhama', payload);
+      await setDoc(doc(collection(db, 'damrongdhama')), payload);
       setCaseTopic('');
       setCaseDesc('');
       setCaseLocationText('');
@@ -343,7 +359,8 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
       setCaseEvidenceUrl('');
       setNotice('ส่งเรื่องถึงศูนย์ดำรงธรรมอำเภอเรียบร้อยแล้ว เจ้าหน้าที่จะดำเนินการตรวจสอบและแจ้งความคืบหน้า');
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'ไม่สามารถส่งเรื่องได้');
+      setErrMsg('ไม่สามารถส่งเรื่องได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.CREATE, 'damrongdhama');
     } finally {
       setSubmitting(false);
     }
@@ -355,9 +372,14 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
     setSubmitting(true);
     setNotice(null);
     setErrMsg(null);
+    const citizenDisplayName = (
+      user.displayName ||
+      (!isPhoneCitizenEmail(user.email) ? user.email : '') ||
+      'ผู้แจ้งเหตุ'
+    ).slice(0, 120);
     const payload: Record<string, unknown> = {
       userId: user.uid,
-      reporterName: (user.displayName || user.email || user.phone || 'ผู้แจ้งเหตุ').slice(0, 120),
+      reporterName: citizenDisplayName,
       disasterType,
       subdistrict: disasterSubdistrict,
       villageNo: disasterVillageNo.trim().slice(0, 30),
@@ -365,6 +387,8 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
       assistanceNeeded,
       description: disasterDesc.trim().slice(0, 1500),
       status: 'reported',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     };
     if (disasterGps) {
       payload.gpsLat = disasterGps.lat;
@@ -372,12 +396,13 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
     }
 
     try {
-      await createAppRecord(user, 'disasters', payload);
+      await setDoc(doc(collection(db, 'disasters')), payload);
       setDisasterDesc('');
       setDisasterGps(null);
       setNotice('แจ้งเหตุสาธารณภัยและคำขอรับความช่วยเหลือเรียบร้อยแล้ว');
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'ไม่สามารถแจ้งเหตุสาธารณภัยได้');
+      setErrMsg('ไม่สามารถแจ้งเหตุสาธารณภัยได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.CREATE, 'disasters');
     } finally {
       setSubmitting(false);
     }
@@ -392,7 +417,7 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
     const trackingCode = `TIP-${Math.floor(100000 + Math.random() * 900000)}`;
 
     try {
-      await createAppRecord(user, 'security_tips', {
+      await setDoc(doc(collection(db, 'security_tips')), {
         trackingCode,
         tipCategory,
         subdistrict: tipSubdistrict,
@@ -400,6 +425,8 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
         description: tipDesc.trim().slice(0, 2000),
         isAnonymous: true,
         status: 'received',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
       setTipLocation('');
       setTipDesc('');
@@ -408,7 +435,8 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
         `ส่งเบาะแสแบบปกปิดตัวตนสำเร็จ รหัสอ้างอิง ${trackingCode} (ระบบไม่บันทึกชื่อหรืออีเมลของคุณลงในแฟ้มเบาะแส)`
       );
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'ไม่สามารถส่งเบาะแสได้');
+      setErrMsg('ไม่สามารถส่งเบาะแสได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.CREATE, 'security_tips');
     } finally {
       setSubmitting(false);
     }
@@ -421,13 +449,21 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
     setNotice(null);
     setErrMsg(null);
 
+    const citizenDisplayName = (
+      user.displayName ||
+      (!isPhoneCitizenEmail(user.email) ? user.email : '') ||
+      'ผู้ยื่นเรื่อง'
+    ).slice(0, 120);
+
     const payload: Record<string, unknown> = {
       userId: user.uid,
-      applicantName: (user.displayName || user.email || user.phone || 'ผู้ยื่นเรื่อง').slice(0, 120),
+      applicantName: citizenDisplayName,
       requestCategory: officeCategory,
       subject: officeSubject.trim().slice(0, 160),
       details: officeDetails.trim().slice(0, 1500),
       status: 'submitted',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     };
     if (officeOrg.trim()) {
       payload.organizationName = officeOrg.trim().slice(0, 160);
@@ -440,7 +476,7 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
     }
 
     try {
-      await createAppRecord(user, 'office_requests', payload);
+      await setDoc(doc(collection(db, 'office_requests')), payload);
       setOfficeOrg('');
       setOfficeSubject('');
       setOfficeTargetDate('');
@@ -448,7 +484,8 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
       setOfficeDetails('');
       setNotice('ส่งเรื่องเข้างานสำนักงานอำเภอ (สารบรรณกลาง) เรียบร้อยแล้ว');
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'ไม่สามารถส่งเรื่องได้');
+      setErrMsg('ไม่สามารถส่งเรื่องได้ กรุณาลองใหม่อีกครั้ง');
+      handleFirestoreError(err, OperationType.CREATE, 'office_requests');
     } finally {
       setSubmitting(false);
     }

@@ -1,16 +1,6 @@
 import { Timestamp } from 'firebase/firestore';
 import { DivisionId } from './data/amphoeCatalog';
 
-export interface AppUser {
-  uid: string;
-  displayName: string | null;
-  email?: string | null;
-  phone?: string | null;
-  mode: 'firebase' | 'citizen_local';
-  token?: string;
-  emailVerified?: boolean;
-}
-
 export interface UserProfileRecord {
   uid: string;
   displayName: string;
@@ -18,7 +8,6 @@ export interface UserProfileRecord {
   photoURL?: string;
   role: 'citizen' | 'officer';
   accessibilityMode: boolean;
-  source?: 'local_citizen';
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

@@ -19,19 +19,30 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
+    function isVerifiedUser() {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
+    function isPhoneCitizen() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email is string
+        && request.auth.token.email.matches('^tel_[0-9]{9,10}@citizen\\.phatumrat\\.local$');
+    }
+
+    function isSignedIn() {
+      return isVerifiedUser() || isPhoneCitizen();
+    }
+
     function isBootstrappedAdmin() {
-      return isSignedIn() && (
+      return isVerifiedUser() && (
         request.auth.uid == 'tQlX67HvNnR5Jj2dEOAgMM7tEtt1' ||
         request.auth.token.email == 'yaporn1530777@gmail.com'
       );
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      return isBootstrappedAdmin() || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
     // Admins Registry (read own status only)

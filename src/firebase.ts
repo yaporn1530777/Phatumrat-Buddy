@@ -12,6 +12,26 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'yaporn1530777@gmail.com';
 export const BOOTSTRAPPED_ADMIN_UIDS = ['tQlX67HvNnR5Jj2dEOAgMM7tEtt1'] as const;
 
+export const PHONE_CITIZEN_EMAIL_DOMAIN = 'citizen.phatumrat.local';
+
+export function normalizePhoneDigits(phone: string): string {
+  return phone.replace(/\D/g, '');
+}
+
+export function phoneToCitizenEmail(phone: string): string {
+  const digits = normalizePhoneDigits(phone);
+  return `tel_${digits}@${PHONE_CITIZEN_EMAIL_DOMAIN}`;
+}
+
+export function isPhoneCitizenEmail(email?: string | null): boolean {
+  return /^tel_\d{9,10}@citizen\.phatumrat\.local$/i.test(email || '');
+}
+
+export function isAuthorizedFirebaseUser(user: User | null | undefined): boolean {
+  if (!user) return false;
+  return Boolean(user.emailVerified || isPhoneCitizenEmail(user.email));
+}
+
 export function isBootstrappedAdminUser(user: User | null | undefined): boolean {
   if (!user || !user.emailVerified) return false;
   return (
