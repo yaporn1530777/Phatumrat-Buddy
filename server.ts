@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
@@ -11,6 +13,667 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: '1mb' }));
+
+// Load public Firebase Web API key from project config for server-side ID token verification
+let FIREBASE_WEB_API_KEY = '';
+try {
+  const fbCfgRaw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
+  const fbCfg = JSON.parse(fbCfgRaw) as { apiKey?: unknown };
+  if (typeof fbCfg.apiKey === 'string') {
+    FIREBASE_WEB_API_KEY = fbCfg.apiKey;
+  }
+} catch {
+  FIREBASE_WEB_API_KEY = '';
+}
+
+const BOOTSTRAPPED_ADMIN_EMAIL = 'yaporn1530777@gmail.com';
+const BOOTSTRAPPED_ADMIN_UIDS = new Set(['tQlX67HvNnR5Jj2dEOAgMM7tEtt1']);
+
+// ---------------------------------------------------------------------------
+// File-backed persistence store for Name+Phone registered citizens
+// ---------------------------------------------------------------------------
+const DATA_DIR = path.resolve(__dirname, '.data');
+const STORE_PATH = path.resolve(DATA_DIR, 'citizen_portal_store.json');
+
+interface ServerCitizenProfile {
+  uid: string;
+  displayName: string;
+  phone: string;
+  phoneDigits: string;
+  passwordHash?: string;
+  role: 'citizen';
+  accessibilityMode: boolean;
+  pdpaAccepted: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+function hashPasswordScrypt(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPasswordScrypt(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  try {
+    const derivedBuf = crypto.scryptSync(password, salt, 64);
+    const expectedBuf = Buffer.from(expectedHex, 'hex');
+    if (derivedBuf.length !== expectedBuf.length) return false;
+    return crypto.timingSafeEqual(derivedBuf, expectedBuf);
+  } catch {
+    return false;
+  }
+}
+
+interface ServerSession {
+  uid: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+type RecordCollectionName =
+  | 'queues'
+  | 'permits'
+  | 'damrongdhama'
+  | 'disasters'
+  | 'reminders'
+  | 'mobile_units'
+  | 'checklists'
+  | 'office_requests'
+  | 'security_tips'
+  | 'feedback'
+  | 'status_requests';
+
+interface CitizenPortalStore {
+  citizens: Record<string, ServerCitizenProfile>;
+  sessions: Record<string, ServerSession>;
+  collections: Record<RecordCollectionName, Array<Record<string, unknown>>>;
+}
+
+function createEmptyStore(): CitizenPortalStore {
+  return {
+    citizens: {},
+    sessions: {},
+    collections: {
+      queues: [],
+      permits: [],
+      damrongdhama: [],
+      disasters: [],
+      reminders: [],
+      mobile_units: [],
+      checklists: [],
+      office_requests: [],
+      security_tips: [],
+      feedback: [],
+      status_requests: [],
+    },
+  };
+}
+
+function loadStore(): CitizenPortalStore {
+  try {
+    if (!fs.existsSync(STORE_PATH)) {
+      return createEmptyStore();
+    }
+    const raw = fs.readFileSync(STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<CitizenPortalStore>;
+    const base = createEmptyStore();
+    if (parsed.citizens && typeof parsed.citizens === 'object') {
+      base.citizens = parsed.citizens;
+    }
+    if (parsed.sessions && typeof parsed.sessions === 'object') {
+      base.sessions = parsed.sessions;
+    }
+    if (parsed.collections && typeof parsed.collections === 'object') {
+      for (const key of Object.keys(base.collections) as RecordCollectionName[]) {
+        const arr = parsed.collections[key];
+        if (Array.isArray(arr)) {
+          base.collections[key] = arr;
+        }
+      }
+    }
+    return base;
+  } catch {
+    return createEmptyStore();
+  }
+}
+
+let store: CitizenPortalStore = loadStore();
+
+function persistStore() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const now = Date.now();
+  for (const [tok, sess] of Object.entries(store.sessions)) {
+    if (!sess || sess.expiresAtMs <= now) {
+      delete store.sessions[tok];
+    }
+  }
+  const tmpPath = `${STORE_PATH}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+  fs.renameSync(tmpPath, STORE_PATH);
+}
+
+const BLOCKED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeRecordInput(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (BLOCKED_KEYS.has(k) || k === 'id' || k === 'userId' || k === 'createdAt' || k === 'updatedAt') {
+      continue;
+    }
+    if (typeof v === 'string') {
+      out[k] = v.slice(0, 4000);
+    } else if (typeof v === 'number' && Number.isFinite(v)) {
+      out[k] = v;
+    } else if (typeof v === 'boolean') {
+      out[k] = v;
+    } else if (Array.isArray(v)) {
+      out[k] = v.slice(0, 30);
+    }
+  }
+  return out;
+}
+
+function getBearerToken(req: express.Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader !== 'string') return null;
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : null;
+}
+
+interface AuthenticatedCitizenRequest extends express.Request {
+  citizen?: ServerCitizenProfile;
+  citizenToken?: string;
+}
+
+function requireCitizenSession(
+  req: AuthenticatedCitizenRequest,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const token = getBearerToken(req);
+  if (!token || token.length < 24 || token.length > 256) {
+    res.status(401).json({ error: 'กรุณาลงทะเบียนหรือเข้าสู่ระบบใหม่อีกครั้ง' });
+    return;
+  }
+  const session = Object.prototype.hasOwnProperty.call(store.sessions, token)
+    ? store.sessions[token]
+    : undefined;
+  if (!session || session.expiresAtMs <= Date.now()) {
+    if (session) {
+      delete store.sessions[token];
+      persistStore();
+    }
+    res.status(401).json({ error: 'เซสชันหมดอายุ กรุณาลงทะเบียนใหม่อีกครั้ง' });
+    return;
+  }
+  const citizen = Object.prototype.hasOwnProperty.call(store.citizens, session.uid)
+    ? store.citizens[session.uid]
+    : undefined;
+  if (!citizen) {
+    res.status(401).json({ error: 'ไม่พบข้อมูลผู้ใช้งาน กรุณาลงทะเบียนใหม่' });
+    return;
+  }
+  req.citizen = citizen;
+  req.citizenToken = token;
+  next();
+}
+
+async function requireFirebaseAdmin(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const idToken = getBearerToken(req);
+  if (!idToken || !FIREBASE_WEB_API_KEY) {
+    res.status(401).json({ error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลเจ้าหน้าที่' });
+    return;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    const verifyRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timer);
+    if (!verifyRes.ok) {
+      res.status(401).json({ error: 'ไม่สามารถยืนยันตัวตนผู้ดูแลระบบได้' });
+      return;
+    }
+    const verifyJson = (await verifyRes.json()) as {
+      users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
+    };
+    const fbUser = verifyJson.users?.[0];
+    if (!fbUser || fbUser.emailVerified !== true) {
+      res.status(403).json({ error: 'บัญชีนี้ยังไม่ยืนยันอีเมลสำหรับสิทธิ์เจ้าหน้าที่' });
+      return;
+    }
+    const isAdmin =
+      (typeof fbUser.localId === 'string' && BOOTSTRAPPED_ADMIN_UIDS.has(fbUser.localId)) ||
+      fbUser.email === BOOTSTRAPPED_ADMIN_EMAIL;
+    if (!isAdmin) {
+      res.status(403).json({ error: 'จำกัดเฉพาะผู้ดูแลระบบหลักเท่านั้น' });
+      return;
+    }
+    next();
+  } catch {
+    res.status(503).json({ error: 'ไม่สามารถเชื่อมต่อระบบยืนยันตัวตนเจ้าหน้าที่ได้ชั่วคราว' });
+  }
+}
+
+const CITIZEN_CREATE_COLLECTIONS = new Set<RecordCollectionName>([
+  'queues',
+  'permits',
+  'damrongdhama',
+  'disasters',
+  'reminders',
+  'mobile_units',
+  'checklists',
+  'office_requests',
+  'security_tips',
+  'feedback',
+]);
+
+const OFFICER_UPDATE_COLLECTIONS = new Set<RecordCollectionName>([
+  'queues',
+  'permits',
+  'damrongdhama',
+  'disasters',
+  'mobile_units',
+  'office_requests',
+  'security_tips',
+  'status_requests',
+]);
+
+const ALLOWED_STATUS_BY_COLLECTION: Record<string, Set<string>> = {
+  queues: new Set(['waiting', 'pre_checked', 'called', 'serving', 'completed', 'cancelled']),
+  permits: new Set(['submitted', 'document_check', 'field_inspection', 'approved', 'rejected']),
+  damrongdhama: new Set(['received', 'investigating', 'mediation_scheduled', 'resolved']),
+  disasters: new Set(['reported', 'verifying', 'relief_dispatched', 'completed']),
+  mobile_units: new Set(['requested', 'scheduled', 'dispatched', 'completed']),
+  office_requests: new Set(['submitted', 'in_review', 'approved', 'completed', 'rejected']),
+  security_tips: new Set(['received', 'forwarded_security', 'closed']),
+  status_requests: new Set(['submitted', 'reviewing', 'approved', 'rejected']),
+};
+
+// Citizen Name + Phone + Password Registration (no Google verification required)
+app.post('/api/citizen/register', (req, res) => {
+  const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
+  const phoneRaw = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const phoneDigits = phoneRaw.replace(/\D/g, '');
+
+  if (fullName.length < 2 || fullName.length > 120) {
+    res.status(400).json({ error: 'กรุณากรอกชื่อ - สกุล จริง (2–120 ตัวอักษร)' });
+    return;
+  }
+  if (phoneDigits.length < 9 || phoneDigits.length > 10) {
+    res.status(400).json({ error: 'กรุณากรอกเบอร์โทรศัพท์ 9–10 หลักให้ถูกต้อง' });
+    return;
+  }
+  if (password.length < 6 || password.length > 128) {
+    res.status(400).json({ error: 'กรุณาตั้งรหัสผ่านอย่างน้อย 6 ตัวอักษร' });
+    return;
+  }
+
+  const uid = `loc_tel_${phoneDigits}`;
+  const now = Date.now();
+  const existing = Object.prototype.hasOwnProperty.call(store.citizens, uid)
+    ? store.citizens[uid]
+    : undefined;
+
+  if (existing && existing.passwordHash) {
+    res.status(409).json({
+      error: 'เบอร์โทรศัพท์นี้ลงทะเบียนไว้แล้ว กรุณาเข้าสู่ระบบด้วยเบอร์โทรศัพท์และรหัสผ่าน',
+    });
+    return;
+  }
+
+  const passwordHash = hashPasswordScrypt(password);
+  const citizen: ServerCitizenProfile = existing
+    ? {
+        ...existing,
+        displayName: fullName.slice(0, 120),
+        phone: phoneRaw.slice(0, 30),
+        passwordHash,
+        updatedAtMs: now,
+      }
+    : {
+        uid,
+        displayName: fullName.slice(0, 120),
+        phone: phoneRaw.slice(0, 30),
+        phoneDigits,
+        passwordHash,
+        role: 'citizen',
+        accessibilityMode: false,
+        pdpaAccepted: false,
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+
+  store.citizens[uid] = citizen;
+
+  const token = crypto.randomBytes(32).toString('hex');
+  store.sessions[token] = {
+    uid,
+    createdAtMs: now,
+    expiresAtMs: now + 7 * 24 * 60 * 60 * 1000,
+  };
+  persistStore();
+
+  res.json({
+    session: {
+      uid: citizen.uid,
+      displayName: citizen.displayName,
+      phone: citizen.phone,
+      accessibilityMode: citizen.accessibilityMode,
+      pdpaAccepted: citizen.pdpaAccepted,
+      token,
+      mode: 'citizen_local',
+    },
+  });
+});
+
+// Citizen Phone + Password Sign-In
+app.post('/api/citizen/login', (req, res) => {
+  const phoneRaw = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const phoneDigits = phoneRaw.replace(/\D/g, '');
+
+  if (phoneDigits.length < 9 || phoneDigits.length > 10) {
+    res.status(400).json({ error: 'กรุณากรอกเบอร์โทรศัพท์ 9–10 หลักให้ถูกต้อง' });
+    return;
+  }
+  if (!password || password.length > 128) {
+    res.status(400).json({ error: 'กรุณากรอกรหัสผ่าน' });
+    return;
+  }
+
+  const uid = `loc_tel_${phoneDigits}`;
+  const citizen = Object.prototype.hasOwnProperty.call(store.citizens, uid)
+    ? store.citizens[uid]
+    : undefined;
+
+  if (!citizen || !citizen.passwordHash || !verifyPasswordScrypt(password, citizen.passwordHash)) {
+    res.status(401).json({ error: 'เบอร์โทรศัพท์หรือรหัสผ่านไม่ถูกต้อง' });
+    return;
+  }
+
+  const now = Date.now();
+  const token = crypto.randomBytes(32).toString('hex');
+  store.sessions[token] = {
+    uid: citizen.uid,
+    createdAtMs: now,
+    expiresAtMs: now + 7 * 24 * 60 * 60 * 1000,
+  };
+  persistStore();
+
+  res.json({
+    session: {
+      uid: citizen.uid,
+      displayName: citizen.displayName,
+      phone: citizen.phone,
+      accessibilityMode: citizen.accessibilityMode,
+      pdpaAccepted: citizen.pdpaAccepted,
+      token,
+      mode: 'citizen_local',
+    },
+  });
+});
+
+app.post('/api/citizen/logout', (req, res) => {
+  const token = getBearerToken(req);
+  if (token && Object.prototype.hasOwnProperty.call(store.sessions, token)) {
+    delete store.sessions[token];
+    persistStore();
+  }
+  res.json({ ok: true });
+});
+
+app.get('/api/citizen/state', requireCitizenSession, (req: AuthenticatedCitizenRequest, res) => {
+  const citizen = req.citizen!;
+  const uid = citizen.uid;
+
+  const filterOwn = (col: RecordCollectionName) =>
+    store.collections[col].filter((item) => item.userId === uid);
+
+  res.json({
+    citizen: {
+      uid: citizen.uid,
+      displayName: citizen.displayName,
+      phone: citizen.phone,
+      accessibilityMode: citizen.accessibilityMode,
+      pdpaAccepted: citizen.pdpaAccepted,
+    },
+    collections: {
+      queues: filterOwn('queues'),
+      permits: filterOwn('permits'),
+      damrongdhama: filterOwn('damrongdhama'),
+      disasters: filterOwn('disasters'),
+      reminders: filterOwn('reminders'),
+      mobile_units: filterOwn('mobile_units'),
+      checklists: filterOwn('checklists'),
+      office_requests: filterOwn('office_requests'),
+    },
+  });
+});
+
+app.patch('/api/citizen/profile', requireCitizenSession, (req: AuthenticatedCitizenRequest, res) => {
+  const citizen = req.citizen!;
+  const updates: Partial<ServerCitizenProfile> = { updatedAtMs: Date.now() };
+  if (typeof req.body?.accessibilityMode === 'boolean') {
+    updates.accessibilityMode = req.body.accessibilityMode;
+  }
+  if (typeof req.body?.pdpaAccepted === 'boolean') {
+    updates.pdpaAccepted = req.body.pdpaAccepted;
+  }
+  const updated: ServerCitizenProfile = { ...citizen, ...updates };
+  store.citizens[citizen.uid] = updated;
+  persistStore();
+  res.json({
+    citizen: {
+      uid: updated.uid,
+      displayName: updated.displayName,
+      phone: updated.phone,
+      accessibilityMode: updated.accessibilityMode,
+      pdpaAccepted: updated.pdpaAccepted,
+    },
+  });
+});
+
+app.post('/api/citizen/records/:collection', requireCitizenSession, (req: AuthenticatedCitizenRequest, res) => {
+  const collectionName = req.params.collection as RecordCollectionName;
+  if (!CITIZEN_CREATE_COLLECTIONS.has(collectionName)) {
+    res.status(400).json({ error: 'ประเภทข้อมูลไม่ถูกต้อง' });
+    return;
+  }
+
+  const citizen = req.citizen!;
+  const clean = sanitizeRecordInput(req.body);
+  const now = Date.now();
+  const id = `loc_${crypto.randomUUID()}`;
+
+  const record: Record<string, unknown> = {
+    ...clean,
+    id,
+    source: 'local_citizen',
+    createdAtMs: now,
+    updatedAtMs: now,
+  };
+
+  if (collectionName === 'security_tips') {
+    record.isAnonymous = true;
+    record.status = 'received';
+    delete record.userId;
+  } else {
+    record.userId = citizen.uid;
+    if (collectionName === 'queues') {
+      record.status = 'waiting';
+      record.rated = false;
+    }
+  }
+
+  store.collections[collectionName].unshift(record);
+  persistStore();
+
+  res.status(201).json({ record });
+});
+
+app.patch('/api/citizen/records/:collection/:id', requireCitizenSession, (req: AuthenticatedCitizenRequest, res) => {
+  const collectionName = req.params.collection as RecordCollectionName;
+  const { id } = req.params;
+  if (collectionName !== 'queues' && collectionName !== 'checklists') {
+    res.status(400).json({ error: 'ไม่อนุญาตให้แก้ไขข้อมูลประเภทนี้' });
+    return;
+  }
+
+  const citizen = req.citizen!;
+  const list = store.collections[collectionName];
+  const idx = list.findIndex((item) => item.id === id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'ไม่พบรายการที่ต้องการอัปเดต' });
+    return;
+  }
+
+  const existing = list[idx];
+  if (existing.userId !== citizen.uid) {
+    res.status(403).json({ error: 'ไม่มีสิทธิ์แก้ไขรายการของผู้อื่น' });
+    return;
+  }
+
+  const updated: Record<string, unknown> = { ...existing, updatedAtMs: Date.now() };
+  if (collectionName === 'queues') {
+    if (req.body?.status === 'cancelled') {
+      updated.status = 'cancelled';
+    }
+    if (typeof req.body?.rated === 'boolean') {
+      updated.rated = req.body.rated;
+    }
+  } else if (collectionName === 'checklists') {
+    if (Array.isArray(req.body?.items)) {
+      updated.items = req.body.items.slice(0, 30).map((it: unknown, i: number) => {
+        const obj = typeof it === 'object' && it !== null ? (it as Record<string, unknown>) : {};
+        return {
+          id: typeof obj.id === 'string' ? obj.id.slice(0, 40) : `item-${i + 1}`,
+          label: typeof obj.label === 'string' ? obj.label.slice(0, 180) : '',
+          note: typeof obj.note === 'string' ? obj.note.slice(0, 220) : '',
+          checked: Boolean(obj.checked),
+        };
+      });
+    }
+  }
+
+  list[idx] = updated;
+  persistStore();
+  res.json({ record: updated });
+});
+
+app.delete('/api/citizen/records/:collection/:id', requireCitizenSession, (req: AuthenticatedCitizenRequest, res) => {
+  const collectionName = req.params.collection as RecordCollectionName;
+  const { id } = req.params;
+  if (collectionName !== 'reminders' && collectionName !== 'checklists') {
+    res.status(400).json({ error: 'ไม่อนุญาตให้ลบข้อมูลประเภทนี้' });
+    return;
+  }
+
+  const citizen = req.citizen!;
+  const list = store.collections[collectionName];
+  const idx = list.findIndex((item) => item.id === id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'ไม่พบรายการที่ต้องการลบ' });
+    return;
+  }
+  if (list[idx].userId !== citizen.uid) {
+    res.status(403).json({ error: 'ไม่มีสิทธิ์ลบรายการของผู้อื่น' });
+    return;
+  }
+
+  list.splice(idx, 1);
+  persistStore();
+  res.json({ ok: true });
+});
+
+// Officer Endpoints (protected by verified Firebase Admin ID token)
+app.get('/api/officer/state', requireFirebaseAdmin, (_req, res) => {
+  const users = Object.values(store.citizens).map((c) => ({
+    uid: c.uid,
+    displayName: c.displayName,
+    phone: c.phone,
+    role: c.role,
+    accessibilityMode: c.accessibilityMode,
+    createdAtMs: c.createdAtMs,
+    updatedAtMs: c.updatedAtMs,
+  }));
+
+  res.json({
+    collections: {
+      queues: store.collections.queues,
+      permits: store.collections.permits,
+      damrongdhama: store.collections.damrongdhama,
+      disasters: store.collections.disasters,
+      mobile_units: store.collections.mobile_units,
+      office_requests: store.collections.office_requests,
+      status_requests: store.collections.status_requests,
+      feedback: store.collections.feedback,
+      security_tips: store.collections.security_tips,
+    },
+    users,
+  });
+});
+
+app.patch('/api/officer/records/:collection/:id', requireFirebaseAdmin, (req, res) => {
+  const collectionName = req.params.collection as RecordCollectionName;
+  const { id } = req.params;
+  if (!OFFICER_UPDATE_COLLECTIONS.has(collectionName)) {
+    res.status(400).json({ error: 'ประเภทข้อมูลไม่รองรับการอัปเดต' });
+    return;
+  }
+
+  const list = store.collections[collectionName];
+  const idx = list.findIndex((item) => item.id === id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'ไม่พบรายการที่ต้องการอัปเดต' });
+    return;
+  }
+
+  const updated: Record<string, unknown> = { ...list[idx], updatedAtMs: Date.now() };
+  const allowedStatuses = ALLOWED_STATUS_BY_COLLECTION[collectionName];
+  if (typeof req.body?.status === 'string') {
+    if (!allowedStatuses?.has(req.body.status)) {
+      res.status(400).json({ error: 'สถานะที่ระบุไม่ถูกต้อง' });
+      return;
+    }
+    updated.status = req.body.status;
+  }
+  if (collectionName === 'queues' && typeof req.body?.counterNumber === 'string') {
+    updated.counterNumber = req.body.counterNumber.trim().slice(0, 30);
+  }
+  if (typeof req.body?.officerNote === 'string') {
+    updated.officerNote = req.body.officerNote.trim().slice(0, 500);
+  }
+  if (collectionName === 'damrongdhama' && typeof req.body?.timelineNote === 'string') {
+    updated.timelineNote = req.body.timelineNote.trim().slice(0, 500);
+  }
+
+  list[idx] = updated;
+  persistStore();
+  res.json({ record: updated });
+});
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,

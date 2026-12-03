@@ -1,5 +1,11 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  User,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
 import {
   collection,
   doc,
@@ -44,6 +50,17 @@ import {
 import { BRANCH_OPTIONS, DivisionId } from './data/amphoeCatalog';
 import { triggerQueueCallAlert, unlockQueueAudio } from './utils/queueAlert';
 import {
+  fetchCitizenState,
+  fetchOfficerLocalState,
+  LocalCitizenSession,
+  loginCitizenSession,
+  logoutCitizenSession,
+  registerCitizenSession,
+  subscribeLocalStoreChanged,
+  updateCitizenProfile,
+} from './utils/citizenStore';
+import {
+  AppUser,
   CounterFeedbackRecord,
   DamrongdhamaRecord,
   DisasterReportRecord,
@@ -62,7 +79,11 @@ import { DivisionsHub } from './components/DivisionsHub';
 import { SmartAssistantModule } from './components/SmartAssistantModule';
 import { RemindersAndAccessibility } from './components/RemindersAndAccessibility';
 import { OfficerConsole } from './components/OfficerConsole';
-import { LoginScreen } from './components/LoginScreen';
+import {
+  CitizenLoginDetails,
+  LoginScreen,
+  RegistrationDetails,
+} from './components/LoginScreen';
 import { PdpaNoticeScreen } from './components/PdpaNoticeScreen';
 import { LanguageSwitcher } from './components/LanguageSwitcher';
 import { formatIsoToDayFirst } from './components/ThaiDateField';
@@ -85,12 +106,15 @@ function sortByCreatedDesc<T extends { createdAt?: { toMillis?: () => number } }
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [localCitizenSession, setLocalCitizenSession] = useState<LocalCitizenSession | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [pdpaAccepted, setPdpaAccepted] = useState(false);
   const [reviewingPdpa, setReviewingPdpa] = useState(false);
+  const [registeredDisplayName, setRegisteredDisplayName] = useState<string | null>(null);
   const lastUidRef = useRef<string | null>(null);
+  const pendingRegistrationRef = useRef<RegistrationDetails | null>(null);
 
   const [view, setView] = useState<AppView>('overview');
   const [activeDivision, setActiveDivision] = useState<DivisionId>('registration');
@@ -110,7 +134,7 @@ export default function App() {
   const [savedChecklists, setSavedChecklists] = useState<SavedChecklistRecord[]>([]);
   const [officeRequests, setOfficeRequests] = useState<OfficeRequestRecord[]>([]);
 
-  // Admin/officer-scoped live collections
+  // Admin/officer-scoped live collections (Firestore + server-persisted citizen records)
   const [allQueues, setAllQueues] = useState<SmartQueueRecord[]>([]);
   const [allPermits, setAllPermits] = useState<PermitRecord[]>([]);
   const [allDamrong, setAllDamrong] = useState<DamrongdhamaRecord[]>([]);
@@ -121,6 +145,17 @@ export default function App() {
   const [allFeedback, setAllFeedback] = useState<CounterFeedbackRecord[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfileRecord[]>([]);
   const [securityTips, setSecurityTips] = useState<SecurityTipRecord[]>([]);
+
+  const [officerLocalQueues, setOfficerLocalQueues] = useState<SmartQueueRecord[]>([]);
+  const [officerLocalPermits, setOfficerLocalPermits] = useState<PermitRecord[]>([]);
+  const [officerLocalDamrong, setOfficerLocalDamrong] = useState<DamrongdhamaRecord[]>([]);
+  const [officerLocalDisasters, setOfficerLocalDisasters] = useState<DisasterReportRecord[]>([]);
+  const [officerLocalMobileUnits, setOfficerLocalMobileUnits] = useState<MobileUnitRecord[]>([]);
+  const [officerLocalOfficeRequests, setOfficerLocalOfficeRequests] = useState<OfficeRequestRecord[]>([]);
+  const [officerLocalStatusRequests, setOfficerLocalStatusRequests] = useState<StatusRequestRecord[]>([]);
+  const [officerLocalFeedback, setOfficerLocalFeedback] = useState<CounterFeedbackRecord[]>([]);
+  const [officerLocalUsers, setOfficerLocalUsers] = useState<UserProfileRecord[]>([]);
+  const [officerLocalTips, setOfficerLocalTips] = useState<SecurityTipRecord[]>([]);
 
   // Real-time queue call sound & vibration alerts
   const [queueSoundEnabled, setQueueSoundEnabled] = useState<boolean>(() => {
@@ -145,6 +180,25 @@ export default function App() {
   const alertedCallKeysRef = useRef<Set<string>>(new Set());
 
   const isAdmin = isBootstrappedAdminUser(user);
+
+  const appUser: AppUser | null =
+    user && user.emailVerified
+      ? {
+          uid: user.uid,
+          displayName: registeredDisplayName || user.displayName || user.email || 'ผู้ใช้งาน',
+          email: user.email,
+          mode: 'firebase',
+          emailVerified: user.emailVerified,
+        }
+      : localCitizenSession
+      ? {
+          uid: localCitizenSession.uid,
+          displayName: localCitizenSession.displayName,
+          phone: localCitizenSession.phone,
+          mode: 'citizen_local',
+          token: localCitizenSession.token,
+        }
+      : null;
 
   // Sync Accessibility class & language on <html>
   useEffect(() => {
@@ -232,15 +286,38 @@ export default function App() {
       }
 
       if (currentUser && currentUser.emailVerified) {
+        const pendingReg = pendingRegistrationRef.current;
+        pendingRegistrationRef.current = null;
+
         const userRef = doc(db, 'users', currentUser.uid);
         const contactRef = doc(db, 'users', currentUser.uid, 'private', 'contact');
         try {
+          if (pendingReg?.fullName) {
+            try {
+              await updateProfile(currentUser, {
+                displayName: pendingReg.fullName.slice(0, 120),
+              });
+            } catch {
+              // Non-fatal if Auth profile displayName update is skipped
+            }
+          }
+
           const snap = await getDoc(userRef);
           const isBootAdmin = isBootstrappedAdminUser(currentUser);
+          const resolvedDisplayName = (
+            pendingReg?.fullName ||
+            (snap.exists() ? (snap.data()?.displayName as string | undefined) : undefined) ||
+            currentUser.displayName ||
+            currentUser.email ||
+            'ผู้ใช้งาน'
+          ).slice(0, 120);
+
+          setRegisteredDisplayName(resolvedDisplayName);
+
           if (!snap.exists()) {
             const profilePayload: Record<string, unknown> = {
               uid: currentUser.uid,
-              displayName: (currentUser.displayName || currentUser.email || 'ผู้ใช้งาน').slice(0, 120),
+              displayName: resolvedDisplayName,
               role: isBootAdmin ? 'officer' : 'citizen',
               accessibilityMode: false,
               createdAt: serverTimestamp(),
@@ -251,27 +328,60 @@ export default function App() {
             }
             await setDoc(userRef, profilePayload);
 
-            await setDoc(contactRef, {
+            const contactPayload: Record<string, unknown> = {
               uid: currentUser.uid,
               email: (currentUser.email || '').slice(0, 160),
               updatedAt: serverTimestamp(),
-            });
+            };
+            if (pendingReg?.phone) {
+              contactPayload.phone = pendingReg.phone.slice(0, 30);
+            }
+            await setDoc(contactRef, contactPayload);
           } else {
             const data = snap.data();
             if (typeof data?.accessibilityMode === 'boolean') {
               setAccessibilityMode(data.accessibilityMode);
             }
-            if (isBootAdmin && data?.role !== 'officer') {
-              await updateDoc(userRef, {
-                role: 'officer',
+
+            if (pendingReg?.fullName || (isBootAdmin && data?.role !== 'officer')) {
+              const userUpdates: Record<string, unknown> = {
                 updatedAt: serverTimestamp(),
-              });
+              };
+              if (pendingReg?.fullName) {
+                userUpdates.displayName = pendingReg.fullName.slice(0, 120);
+              }
+              if (isBootAdmin && data?.role !== 'officer') {
+                userUpdates.role = 'officer';
+              }
+              await updateDoc(userRef, userUpdates);
+            }
+
+            if (pendingReg?.phone) {
+              const contactSnap = await getDoc(contactRef);
+              if (!contactSnap.exists()) {
+                await setDoc(contactRef, {
+                  uid: currentUser.uid,
+                  email: (currentUser.email || '').slice(0, 160),
+                  phone: pendingReg.phone.slice(0, 30),
+                  updatedAt: serverTimestamp(),
+                });
+              } else {
+                await updateDoc(contactRef, {
+                  email: (currentUser.email || (contactSnap.data()?.email as string) || '').slice(
+                    0,
+                    160
+                  ),
+                  phone: pendingReg.phone.slice(0, 30),
+                  updatedAt: serverTimestamp(),
+                });
+              }
             }
           }
         } catch (err) {
           handleFirestoreError(err, OperationType.GET, `users/${currentUser.uid}`);
         }
       } else {
+        setRegisteredDisplayName(null);
         setQueues([]);
         setPermits([]);
         setDamrongCases([]);
@@ -286,46 +396,82 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Attach user-scoped real-time listeners only after authReady && user
+  // Attach user-scoped real-time listeners for Firebase users OR poll server state for local phone-registered citizens
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) return;
+    if (!authReady) return;
 
-    const uid = user.uid;
-    const unsubs: Array<() => void> = [];
+    if (user && user.emailVerified) {
+      const uid = user.uid;
+      const unsubs: Array<() => void> = [];
 
-    const listenUserCollection = <T extends { id: string }>(
-      colName: string,
-      setter: React.Dispatch<React.SetStateAction<T[]>>
-    ) => {
-      const q = query(collection(db, colName), where('userId', '==', uid));
-      const u = onSnapshot(
-        q,
-        (snap) => {
-          const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as T));
-          setter(sortByCreatedDesc(items as Array<T & { createdAt?: { toMillis?: () => number } }>));
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, colName)
-      );
-      unsubs.push(u);
-    };
+      const listenUserCollection = <T extends { id: string }>(
+        colName: string,
+        setter: React.Dispatch<React.SetStateAction<T[]>>
+      ) => {
+        const q = query(collection(db, colName), where('userId', '==', uid));
+        const u = onSnapshot(
+          q,
+          (snap) => {
+            const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as T));
+            setter(sortByCreatedDesc(items as Array<T & { createdAt?: { toMillis?: () => number } }>));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, colName)
+        );
+        unsubs.push(u);
+      };
 
-    listenUserCollection<SmartQueueRecord>('queues', setQueues);
-    listenUserCollection<PermitRecord>('permits', setPermits);
-    listenUserCollection<DamrongdhamaRecord>('damrongdhama', setDamrongCases);
-    listenUserCollection<DisasterReportRecord>('disasters', setDisasters);
-    listenUserCollection<ReminderRecord>('reminders', setReminders);
-    listenUserCollection<MobileUnitRecord>('mobile_units', setMobileUnits);
-    listenUserCollection<SavedChecklistRecord>('checklists', setSavedChecklists);
-    listenUserCollection<OfficeRequestRecord>('office_requests', setOfficeRequests);
+      listenUserCollection<SmartQueueRecord>('queues', setQueues);
+      listenUserCollection<PermitRecord>('permits', setPermits);
+      listenUserCollection<DamrongdhamaRecord>('damrongdhama', setDamrongCases);
+      listenUserCollection<DisasterReportRecord>('disasters', setDisasters);
+      listenUserCollection<ReminderRecord>('reminders', setReminders);
+      listenUserCollection<MobileUnitRecord>('mobile_units', setMobileUnits);
+      listenUserCollection<SavedChecklistRecord>('checklists', setSavedChecklists);
+      listenUserCollection<OfficeRequestRecord>('office_requests', setOfficeRequests);
 
-    return () => {
-      unsubs.forEach((u) => u());
-    };
-  }, [authReady, user]);
+      return () => {
+        unsubs.forEach((u) => u());
+      };
+    }
+
+    if (localCitizenSession?.token) {
+      let cancelled = false;
+      const syncCitizen = async () => {
+        try {
+          const data = await fetchCitizenState(localCitizenSession.token);
+          if (cancelled) return;
+          setQueues(sortByCreatedDesc(data.collections.queues));
+          setPermits(sortByCreatedDesc(data.collections.permits));
+          setDamrongCases(sortByCreatedDesc(data.collections.damrongdhama));
+          setDisasters(sortByCreatedDesc(data.collections.disasters));
+          setReminders(sortByCreatedDesc(data.collections.reminders));
+          setMobileUnits(sortByCreatedDesc(data.collections.mobile_units));
+          setSavedChecklists(sortByCreatedDesc(data.collections.checklists));
+          setOfficeRequests(sortByCreatedDesc(data.collections.office_requests));
+        } catch {
+          // Keep current state on transient network error
+        }
+      };
+
+      void syncCitizen();
+      const unsubLocal = subscribeLocalStoreChanged(() => {
+        void syncCitizen();
+      });
+      const interval = window.setInterval(() => {
+        void syncCitizen();
+      }, 3000);
+
+      return () => {
+        cancelled = true;
+        unsubLocal();
+        window.clearInterval(interval);
+      };
+    }
+  }, [authReady, user, localCitizenSession]);
 
   // Detect real-time officer queue calls (status -> 'called' or re-called) and trigger sound/vibration alert
   useEffect(() => {
-    if (!user || !user.emailVerified) {
+    if (!appUser || (appUser.mode === 'firebase' && !appUser.emailVerified)) {
       prevQueueSigRef.current = {};
       queuesInitializedRef.current = false;
       alertedCallKeysRef.current.clear();
@@ -382,7 +528,7 @@ export default function App() {
     }
   }, [
     queues,
-    user,
+    appUser,
     pdpaAccepted,
     reviewingPdpa,
     queueSoundEnabled,
@@ -390,6 +536,26 @@ export default function App() {
     lang,
     speakText,
   ]);
+
+  const refreshOfficerLocalData = useCallback(async () => {
+    if (!isAdmin || !auth.currentUser) return;
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const data = await fetchOfficerLocalState(idToken);
+      setOfficerLocalQueues(data.collections.queues);
+      setOfficerLocalPermits(data.collections.permits);
+      setOfficerLocalDamrong(data.collections.damrongdhama);
+      setOfficerLocalDisasters(data.collections.disasters);
+      setOfficerLocalMobileUnits(data.collections.mobile_units);
+      setOfficerLocalOfficeRequests(data.collections.office_requests);
+      setOfficerLocalStatusRequests(data.collections.status_requests);
+      setOfficerLocalFeedback(data.collections.feedback);
+      setOfficerLocalTips(data.collections.security_tips);
+      setOfficerLocalUsers(data.users);
+    } catch {
+      // Non-fatal if server local store fetch fails temporarily
+    }
+  }, [isAdmin]);
 
   // Attach admin-scoped listeners only when user is verified bootstrapped admin and viewing officer tab
   useEffect(() => {
@@ -433,20 +599,29 @@ export default function App() {
     );
     unsubs.push(usersUnsub);
 
+    void refreshOfficerLocalData();
+    const localTimer = window.setInterval(() => {
+      void refreshOfficerLocalData();
+    }, 4000);
+
     return () => {
       unsubs.forEach((u) => u());
+      window.clearInterval(localTimer);
     };
-  }, [authReady, isAdmin, view]);
+  }, [authReady, isAdmin, view, refreshOfficerLocalData]);
 
-  const handleGoogleSignIn = async () => {
+  const performGoogleSignIn = async (registration?: RegistrationDetails) => {
     setAuthError(null);
     setSigningIn(true);
     lastUidRef.current = null;
+    pendingRegistrationRef.current = registration ?? null;
     setPdpaAccepted(false);
     setReviewingPdpa(false);
     try {
       await signInWithPopup(auth, googleProvider);
+      setLocalCitizenSession(null);
     } catch (err: unknown) {
+      pendingRegistrationRef.current = null;
       const code =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code?: unknown }).code)
@@ -479,6 +654,60 @@ export default function App() {
               : 'ไม่สามารถเข้าสู่ระบบด้วย Google ได้';
         setAuthError(msg);
       }
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleGoogleSignIn = () => performGoogleSignIn();
+
+  // Phone + Password Sign-In for registered citizens
+  const handleCitizenSignIn = async (details: CitizenLoginDetails) => {
+    setAuthError(null);
+    setSigningIn(true);
+    lastUidRef.current = null;
+    pendingRegistrationRef.current = null;
+    try {
+      const session = await loginCitizenSession(details);
+      setLocalCitizenSession(session);
+      setRegisteredDisplayName(session.displayName);
+      setAccessibilityMode(Boolean(session.accessibilityMode));
+      setPdpaAccepted(Boolean(session.pdpaAccepted));
+      setReviewingPdpa(false);
+    } catch (err: unknown) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+            ? 'Unable to sign in with phone number and password.'
+            : 'ไม่สามารถเข้าสู่ระบบด้วยเบอร์โทรศัพท์และรหัสผ่านได้'
+      );
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  // Direct Name + Phone + Password registration -> proceeds straight to PDPA notice without Google verification
+  const handleRegisterCitizen = async (details: RegistrationDetails) => {
+    setAuthError(null);
+    setSigningIn(true);
+    lastUidRef.current = null;
+    pendingRegistrationRef.current = null;
+    try {
+      const session = await registerCitizenSession(details);
+      setLocalCitizenSession(session);
+      setRegisteredDisplayName(session.displayName);
+      setAccessibilityMode(Boolean(session.accessibilityMode));
+      setPdpaAccepted(false);
+      setReviewingPdpa(false);
+    } catch (err: unknown) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+            ? 'Unable to register citizen profile.'
+            : 'ไม่สามารถลงทะเบียนผู้ใช้งานได้ กรุณาลองใหม่อีกครั้ง'
+      );
     } finally {
       setSigningIn(false);
     }
@@ -522,10 +751,26 @@ export default function App() {
 
   const handleSignOut = async () => {
     lastUidRef.current = null;
+    pendingRegistrationRef.current = null;
+    if (localCitizenSession?.token) {
+      void logoutCitizenSession(localCitizenSession.token);
+      setLocalCitizenSession(null);
+    }
+    setRegisteredDisplayName(null);
     setPdpaAccepted(false);
     setReviewingPdpa(false);
     setNavHistory([]);
-    await signOut(auth);
+    setQueues([]);
+    setPermits([]);
+    setDamrongCases([]);
+    setDisasters([]);
+    setReminders([]);
+    setMobileUnits([]);
+    setSavedChecklists([]);
+    setOfficeRequests([]);
+    if (user) {
+      await signOut(auth);
+    }
     setView('overview');
   };
 
@@ -543,6 +788,12 @@ export default function App() {
         });
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
+      }
+    } else if (localCitizenSession?.token) {
+      try {
+        await updateCitizenProfile(localCitizenSession.token, { accessibilityMode: next });
+      } catch {
+        // Ignore non-fatal sync failures
       }
     }
   };
@@ -590,9 +841,12 @@ export default function App() {
   const handleAcceptPdpa = () => {
     setPdpaAccepted(true);
     setReviewingPdpa(false);
+    if (localCitizenSession?.token) {
+      void updateCitizenProfile(localCitizenSession.token, { pdpaAccepted: true }).catch(() => {});
+    }
   };
 
-  if (!authReady) {
+  if (!authReady && !localCitizenSession) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-4 px-4 text-center">
         <img
@@ -609,10 +863,12 @@ export default function App() {
     );
   }
 
-  if (!user) {
+  if (!appUser) {
     return (
       <LoginScreen
+        onCitizenSignIn={handleCitizenSignIn}
         onGoogleSignIn={handleGoogleSignIn}
+        onRegisterCitizen={handleRegisterCitizen}
         signingIn={signingIn}
         authError={authError}
         accessibilityMode={accessibilityMode}
@@ -623,6 +879,9 @@ export default function App() {
     );
   }
 
+  const effectiveDisplayName =
+    registeredDisplayName || appUser.displayName || appUser.email || appUser.phone || undefined;
+
   if (!pdpaAccepted || reviewingPdpa) {
     return (
       <PdpaNoticeScreen
@@ -631,7 +890,7 @@ export default function App() {
         onBack={reviewingPdpa && pdpaAccepted ? () => setReviewingPdpa(false) : undefined}
         accessibilityMode={accessibilityMode}
         onToggleAccessibility={handleToggleAccessibility}
-        userLabel={user.displayName || user.email || undefined}
+        userLabel={effectiveDisplayName}
         onSignOut={handleSignOut}
         lang={lang}
         onChangeLang={setLang}
@@ -720,14 +979,14 @@ export default function App() {
 
           {/* Zone 3: 1 primary action */}
           <div className="flex items-center gap-3 shrink-0">
-            {user ? (
+            {appUser ? (
               <button
                 type="button"
                 onClick={handleSignOut}
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-800 bg-slate-100/90 border border-slate-200/70 rounded-lg hover:bg-slate-200/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span className="max-w-[130px] truncate">
-                  {user.displayName || user.email}
+                  {effectiveDisplayName}
                 </span>
                 <LogOut className="w-3.5 h-3.5 text-slate-600" />
               </button>
@@ -751,7 +1010,7 @@ export default function App() {
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <span className="font-medium text-slate-800 truncate max-w-[200px] sm:max-w-none">
-              {t.nav.greeting} {user.displayName || user.email}
+              {t.nav.greeting} {effectiveDisplayName}
             </span>
             {expiringWithin60.length > 0 && (
               <button
@@ -1035,7 +1294,7 @@ export default function App() {
 
         {view === 'queue' && (
           <SmartQueueModule
-            user={user}
+            user={appUser}
             queues={queues}
             preselectedServiceId={preselectedServiceId}
             onRequestSignIn={handleGoogleSignIn}
@@ -1069,7 +1328,7 @@ export default function App() {
 
         {view === 'divisions' && (
           <DivisionsHub
-            user={user}
+            user={appUser}
             activeDivision={activeDivision}
             onChangeDivision={setActiveDivision}
             onBookServiceQueue={handleBookServiceQueue}
@@ -1083,7 +1342,7 @@ export default function App() {
 
         {view === 'assistant' && (
           <SmartAssistantModule
-            user={user}
+            user={appUser}
             savedChecklists={savedChecklists}
             onRequestSignIn={handleGoogleSignIn}
             onNavigateToDivision={(divId) => {
@@ -1097,7 +1356,7 @@ export default function App() {
 
         {view === 'reminders' && (
           <RemindersAndAccessibility
-            user={user}
+            user={appUser}
             reminders={reminders}
             mobileUnits={mobileUnits}
             accessibilityMode={accessibilityMode}
@@ -1109,21 +1368,23 @@ export default function App() {
           />
         )}
 
-        {view === 'officer' && isAdmin && (
+        {view === 'officer' && isAdmin && user && (
           <OfficerConsole
-            queues={allQueues}
-            permits={allPermits}
-            damrongCases={allDamrong}
-            disasters={allDisasters}
-            mobileUnits={allMobileUnits}
-            securityTips={securityTips}
-            officeRequests={allOfficeRequests}
-            statusRequests={allStatusRequests}
-            feedbackList={allFeedback}
-            usersList={allUsers}
+            queues={sortByCreatedDesc([...allQueues, ...officerLocalQueues])}
+            permits={sortByCreatedDesc([...allPermits, ...officerLocalPermits])}
+            damrongCases={sortByCreatedDesc([...allDamrong, ...officerLocalDamrong])}
+            disasters={sortByCreatedDesc([...allDisasters, ...officerLocalDisasters])}
+            mobileUnits={sortByCreatedDesc([...allMobileUnits, ...officerLocalMobileUnits])}
+            securityTips={sortByCreatedDesc([...securityTips, ...officerLocalTips])}
+            officeRequests={sortByCreatedDesc([...allOfficeRequests, ...officerLocalOfficeRequests])}
+            statusRequests={sortByCreatedDesc([...allStatusRequests, ...officerLocalStatusRequests])}
+            feedbackList={sortByCreatedDesc([...allFeedback, ...officerLocalFeedback])}
+            usersList={sortByCreatedDesc([...allUsers, ...officerLocalUsers])}
             currentUserUid={user.uid}
             currentUserEmail={user.email || ''}
             onBackToHome={() => setView('overview')}
+            getAdminIdToken={async () => (auth.currentUser ? auth.currentUser.getIdToken() : null)}
+            onRefreshLocalOfficerData={refreshOfficerLocalData}
           />
         )}
       </main>

@@ -1,12 +1,4 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { User } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  setDoc,
-  updateDoc,
-  serverTimestamp,
-} from 'firebase/firestore';
 import {
   Clock,
   MapPin,
@@ -25,8 +17,8 @@ import {
   CIVIC_SERVICES,
   TIME_SLOTS,
 } from '../data/amphoeCatalog';
-import { db, handleFirestoreError, OperationType } from '../firebase';
-import { SmartQueueRecord } from '../types';
+import { AppUser, SmartQueueRecord } from '../types';
+import { createAppRecord, updateAppRecord } from '../utils/citizenStore';
 import { ThaiDateField, formatIsoToDayFirst } from './ThaiDateField';
 import {
   formatCounterForThaiSpeech,
@@ -34,7 +26,7 @@ import {
 } from '../utils/queueAlert';
 
 interface SmartQueueModuleProps {
-  user: User | null;
+  user: AppUser | null;
   queues: SmartQueueRecord[];
   preselectedServiceId?: string;
   onRequestSignIn: () => void;
@@ -195,7 +187,6 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
     setErrorMsg(null);
     setFeedbackMsg(null);
 
-    const ref = doc(collection(db, 'queues'));
     const randomNum = Math.floor(100 + Math.random() * 900);
     const ticketNumber = `${selectedService.counterPrefix}${randomNum}`;
 
@@ -203,7 +194,7 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
 
     const payload: Record<string, unknown> = {
       userId: user.uid,
-      citizenName: (user.displayName || user.email || 'ผู้รับบริการ').slice(0, 120),
+      citizenName: (user.displayName || user.email || user.phone || 'ผู้รับบริการ').slice(0, 120),
       ticketNumber,
       divisionId: selectedService.divisionId,
       serviceId: selectedService.id,
@@ -214,8 +205,6 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
       status: 'waiting',
       preVerifyStatus: 'pending',
       rated: false,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
     };
 
     const assignedCounter =
@@ -231,7 +220,7 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
     }
 
     try {
-      await setDoc(ref, payload);
+      await createAppRecord(user, 'queues', payload);
       const counterSuffix = assignedCounter ? ` · ${assignedCounter}` : '';
       setFeedbackMsg(
         `จองคิวสำเร็จ! หมายเลขคิวของคุณคือ ${ticketNumber} (${selectedBranch.name}${counterSuffix})`
@@ -250,7 +239,7 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
         setSelectedCounter(activeAllowedCounters[nextCount % activeAllowedCounters.length]);
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `queues/${ref.id}`);
+      setErrorMsg(err instanceof Error ? err.message : 'ไม่สามารถออกบัตรคิวได้');
     } finally {
       setSubmitting(false);
     }
@@ -259,13 +248,12 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
   const handleCancelQueue = async (queue: SmartQueueRecord) => {
     if (!user) return;
     try {
-      await updateDoc(doc(db, 'queues', queue.id), {
+      await updateAppRecord(user, 'queues', queue.id, {
         status: 'cancelled',
-        updatedAt: serverTimestamp(),
       });
       setFeedbackMsg(`ยกเลิกคิว ${queue.ticketNumber} แล้ว`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `queues/${queue.id}`);
+      setErrorMsg(err instanceof Error ? err.message : 'ไม่สามารถยกเลิกคิวได้');
     }
   };
 
@@ -274,30 +262,27 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
     setRatingSubmitting(true);
     setErrorMsg(null);
 
-    const feedbackRef = doc(collection(db, 'feedback'));
     const payload: Record<string, unknown> = {
       userId: user.uid,
       queueId: queue.id,
       counterNumber: (queue.counterNumber || 'เคาน์เตอร์ 1').slice(0, 20),
       serviceName: queue.serviceName.slice(0, 160),
       rating: ratingValue,
-      createdAt: serverTimestamp(),
     };
     if (ratingComment.trim()) {
       payload.comment = ratingComment.trim().slice(0, 800);
     }
 
     try {
-      await setDoc(feedbackRef, payload);
-      await updateDoc(doc(db, 'queues', queue.id), {
+      await createAppRecord(user, 'feedback', payload);
+      await updateAppRecord(user, 'queues', queue.id, {
         rated: true,
-        updatedAt: serverTimestamp(),
       });
       setRatingQueueId(null);
       setRatingComment('');
       setFeedbackMsg(`ขอบคุณสำหรับคะแนนประเมินเคาน์เตอร์ (${ratingValue}/5 ดาว)`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `feedback/${feedbackRef.id}`);
+      setErrorMsg(err instanceof Error ? err.message : 'ไม่สามารถส่งผลประเมินได้');
     } finally {
       setRatingSubmitting(false);
     }
@@ -529,7 +514,7 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
                 ? submitting
                   ? 'กำลังออกบัตรคิว...'
                   : 'ยืนยันการจองคิว'
-                : 'เข้าสู่ระบบด้วยบัญชี Google เพื่อจองคิว'}
+                : 'เข้าสู่ระบบ / ลงทะเบียน เพื่อจองคิว'}
             </button>
           </div>
         </form>
@@ -605,14 +590,14 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
             {!user ? (
               <div className="py-10 text-center space-y-3">
                 <p className="text-sm text-slate-600">
-                  กรุณาเข้าสู่ระบบด้วยอีเมล Google เพื่อดูบัตรคิวและการแจ้งเตือน Real-time
+                  กรุณาเข้าสู่ระบบหรือลงทะเบียนเพื่อดูบัตรคิวและการแจ้งเตือน Real-time
                 </p>
                 <button
                   type="button"
                   onClick={onRequestSignIn}
                   className="px-4 py-2 bg-blue-900 text-white text-sm font-medium rounded-lg hover:bg-blue-800 transition-colors cursor-pointer"
                 >
-                  เข้าสู่ระบบ Google
+                  เข้าสู่ระบบ / ลงทะเบียน
                 </button>
               </div>
             ) : queues.length === 0 ? (

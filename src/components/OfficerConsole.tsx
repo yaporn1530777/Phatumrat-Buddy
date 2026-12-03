@@ -36,6 +36,7 @@ import {
   StatusRequestRecord,
   UserProfileRecord,
 } from '../types';
+import { updateOfficerLocalRecord } from '../utils/citizenStore';
 import { formatIsoToDayFirst } from './ThaiDateField';
 
 interface OfficerConsoleProps {
@@ -52,6 +53,8 @@ interface OfficerConsoleProps {
   currentUserUid: string;
   currentUserEmail: string;
   onBackToHome: () => void;
+  getAdminIdToken?: () => Promise<string | null>;
+  onRefreshLocalOfficerData?: () => void | Promise<void>;
 }
 
 type AdminTab = 'overview' | 'queues' | 'cases' | 'tips' | 'feedback' | 'users';
@@ -165,6 +168,8 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
   currentUserUid,
   currentUserEmail,
   onBackToHome,
+  getAdminIdToken,
+  onRefreshLocalOfficerData,
 }) => {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [searchTerm, setSearchTerm] = useState('');
@@ -188,14 +193,23 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
   ) => {
     setUpdatingId(q.id);
     try {
-      await updateDoc(doc(db, 'queues', q.id), {
-        ...updates,
-        updatedAt: serverTimestamp(),
-      });
+      if (q.id.startsWith('loc_')) {
+        const idToken = await getAdminIdToken?.();
+        if (!idToken) throw new Error('ไม่พบสิทธิ์ยืนยันตัวตนผู้ดูแลระบบ');
+        await updateOfficerLocalRecord(idToken, 'queues', q.id, updates);
+        await onRefreshLocalOfficerData?.();
+      } else {
+        await updateDoc(doc(db, 'queues', q.id), {
+          ...updates,
+          updatedAt: serverTimestamp(),
+        });
+      }
       showSuccess(`อัปเดตคิว ${q.ticketNumber} (${QUEUE_STATUS_LABELS[updates.status ?? q.status]}) เรียบร้อยแล้ว`);
     } catch (err) {
       setErrorMessage('ไม่สามารถอัปเดตคิวได้ กรุณาตรวจสอบสิทธิ์ผู้ดูแลระบบ');
-      handleFirestoreError(err, OperationType.UPDATE, `queues/${q.id}`);
+      if (!q.id.startsWith('loc_')) {
+        handleFirestoreError(err, OperationType.UPDATE, `queues/${q.id}`);
+      }
     } finally {
       setUpdatingId(null);
     }
@@ -212,16 +226,27 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
     try {
       const payload: Record<string, unknown> = {
         status,
-        updatedAt: serverTimestamp(),
       };
       if (noteField && noteField.value.trim()) {
         payload[noteField.key] = noteField.value.trim().slice(0, 500);
       }
-      await updateDoc(doc(db, collectionName, id), payload);
+      if (id.startsWith('loc_')) {
+        const idToken = await getAdminIdToken?.();
+        if (!idToken) throw new Error('ไม่พบสิทธิ์ยืนยันตัวตนผู้ดูแลระบบ');
+        await updateOfficerLocalRecord(idToken, collectionName, id, payload);
+        await onRefreshLocalOfficerData?.();
+      } else {
+        await updateDoc(doc(db, collectionName, id), {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+      }
       showSuccess(`บันทึกสถานะ "${statusLabel}" เรียบร้อยแล้ว`);
     } catch (err) {
       setErrorMessage('ไม่สามารถอัปเดตสถานะรายการได้');
-      handleFirestoreError(err, OperationType.UPDATE, `${collectionName}/${id}`);
+      if (!id.startsWith('loc_')) {
+        handleFirestoreError(err, OperationType.UPDATE, `${collectionName}/${id}`);
+      }
     } finally {
       setUpdatingId(null);
     }
@@ -1439,10 +1464,19 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
                       BOOTSTRAPPED_ADMIN_UIDS.includes(
                         u.uid as (typeof BOOTSTRAPPED_ADMIN_UIDS)[number]
                       ) || (u.uid === currentUserUid && currentUserEmail === BOOTSTRAPPED_ADMIN_EMAIL);
+                    const isLocalPhoneCitizen =
+                      u.source === 'local_citizen' || u.uid.startsWith('loc_');
 
                     return (
                       <tr key={u.uid} className="hover:bg-slate-50/70">
-                        <td className="py-3 pr-4 font-medium text-slate-900">{u.displayName}</td>
+                        <td className="py-3 pr-4 font-medium text-slate-900">
+                          <div>{u.displayName}</div>
+                          {u.phone && (
+                            <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                              โทร. {u.phone}
+                            </div>
+                          )}
+                        </td>
                         <td className="py-3 px-3 font-mono text-[11px] text-slate-600 tabular-nums">
                           {u.uid}
                         </td>
@@ -1463,6 +1497,10 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
                             <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
                               <UserCheck className="w-3.5 h-3.5" />
                               ล็อกสิทธิ์ถาวร
+                            </span>
+                          ) : isLocalPhoneCitizen ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                              ลงทะเบียนผ่านเบอร์โทร
                             </span>
                           ) : (
                             <button
