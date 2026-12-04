@@ -1174,7 +1174,7 @@ export default function App() {
                     icon: Users,
                     bgClass: 'bg-gradient-to-br from-teal-500 to-cyan-700 text-white border border-teal-600/80 shadow-sm shadow-teal-900/20',
                     onClick: () => {
-                      navigateTo('divisions', 'local_admin');
+                      navigateTo('divisions', 'district_office');
                       window.setTimeout(() => {
                         document
                           .getElementById('personnel-org')

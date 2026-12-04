@@ -10,7 +10,6 @@ import {
   Upload,
   CheckCircle2,
   AlertCircle,
-  Search,
   Phone,
   ArrowRight,
   Crosshair,
@@ -30,7 +29,6 @@ import {
   BORA_REGISTRATION_MANUAL,
   BoraManualCategoryId,
   CIVIC_SERVICES,
-  COMMUNITY_LEADERS,
   DISTRICT_OFFICE_CATEGORIES,
   DISTRICT_OFFICE_DESKS,
   DIVISIONS,
@@ -107,7 +105,7 @@ const DIVISION_LAUNCHER_META: Record<
     bgClass: 'bg-gradient-to-br from-sky-500 to-blue-600 text-white border border-sky-600/80 shadow-sm shadow-sky-900/20',
   },
   licensing: {
-    shortMobileLabel: 'ใบอนุญาต',
+    shortMobileLabel: 'ปกครอง-อนุญาต',
     icon: FileBadge,
     bgClass: 'bg-gradient-to-br from-slate-700 to-slate-800 text-white border border-slate-800 shadow-sm shadow-slate-900/20',
   },
@@ -117,7 +115,7 @@ const DIVISION_LAUNCHER_META: Record<
     bgClass: 'bg-gradient-to-br from-amber-500 to-orange-600 text-white border border-amber-600/80 shadow-sm shadow-amber-900/20',
   },
   local_admin: {
-    shortMobileLabel: 'ปกครอง',
+    shortMobileLabel: 'ความมั่นคง',
     icon: ShieldCheck,
     bgClass: 'bg-gradient-to-br from-emerald-600 to-teal-700 text-white border border-emerald-700/80 shadow-sm shadow-emerald-900/20',
   },
@@ -194,8 +192,6 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
     useState<DisasterReportRecord['assistanceNeeded']>('both');
   const [disasterDesc, setDisasterDesc] = useState('');
   const [disasterGps, setDisasterGps] = useState<{ lat: number; lng: number } | null>(null);
-  const [leaderSearch, setLeaderSearch] = useState('');
-  const [leaderSubdistrictFilter, setLeaderSubdistrictFilter] = useState('ทั้งหมด');
 
   // Anonymous Tip
   const [tipCategory, setTipCategory] = useState<'narcotics' | 'crime' | 'illegal_weapon' | 'human_trafficking'>('narcotics');
@@ -238,21 +234,6 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
         : null,
     [activeManualCat]
   );
-
-  const filteredLeaders = useMemo(() => {
-    return COMMUNITY_LEADERS.filter((leader) => {
-      const matchSub =
-        leaderSubdistrictFilter === 'ทั้งหมด' || leader.subdistrict === leaderSubdistrictFilter;
-      const q = leaderSearch.trim().toLowerCase();
-      const matchQ =
-        !q ||
-        leader.name.toLowerCase().includes(q) ||
-        leader.role.toLowerCase().includes(q) ||
-        leader.village.toLowerCase().includes(q) ||
-        leader.subdistrict.toLowerCase().includes(q);
-      return matchSub && matchQ;
-    });
-  }, [leaderSearch, leaderSubdistrictFilter]);
 
   const captureGps = (target: 'damrong' | 'disaster') => {
     setErrMsg(null);
@@ -837,160 +818,286 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
         </div>
       )}
 
-      {/* Division 2: Administrative Licensing & Permits */}
+      {/* Division 2: Local Administration & Administrative Licensing */}
       {activeDivision === 'licensing' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <form
-            onSubmit={handleSubmitPermit}
-            className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5"
-          >
-            <div className="border-b border-slate-100 pb-4">
-              <h2 className="text-xl font-semibold text-slate-900 flex items-center gap-2">
-                <FileText className="w-5 h-5 text-blue-900" />
-                งานการอนุญาตทางปกครองออนไลน์
-              </h2>
-              <p className="text-sm text-slate-500 mt-1">
-                ยื่นคำขอใหม่หรือต่ออายุใบอนุญาตทางปกครองทั้ง 5 ประเภท พร้อมติดตามผลพิจารณาทุกขั้นตอน
-              </p>
+        <div className="space-y-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <form
+              onSubmit={handleSubmitPermit}
+              className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5"
+            >
+              <div className="border-b border-slate-100 pb-4">
+                <h2 className="text-xl font-semibold text-slate-900 flex items-center gap-2">
+                  <FileText className="w-5 h-5 text-blue-900" />
+                  งานปกครองและการอนุญาตทางปกครองออนไลน์
+                </h2>
+                <p className="text-sm text-slate-500 mt-1">
+                  ยื่นคำขอใหม่หรือต่ออายุใบอนุญาตทางปกครองทั้ง 5 ประเภท พร้อมติดตามผลพิจารณาทุกขั้นตอน
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-800 mb-1.5">
+                    ประเภทใบอนุญาต
+                  </label>
+                  <select
+                    value={permitCategory}
+                    onChange={(e) =>
+                      setPermitCategory(e.target.value as PermitRecord['permitCategory'])
+                    }
+                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm"
+                  >
+                    {PERMIT_CATEGORIES.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-800 mb-1.5">
+                    ลักษณะคำขอ
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPermitReqType('new')}
+                      className={`py-2.5 px-3 rounded-lg text-sm font-medium border cursor-pointer ${
+                        permitReqType === 'new'
+                          ? 'bg-blue-900 text-white border-blue-900'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      ยื่นคำขอใหม่
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPermitReqType('renew')}
+                      className={`py-2.5 px-3 rounded-lg text-sm font-medium border cursor-pointer ${
+                        permitReqType === 'renew'
+                          ? 'bg-blue-900 text-white border-blue-900'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      ต่ออายุใบอนุญาต
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-800 mb-1.5">
+                  ชื่อกิจการ / อาวุธปืน / มูลนิธิ หรือหัวข้อคำขอ
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={permitTitle}
+                  onChange={(e) => setPermitTitle(e.target.value)}
+                  placeholder="เช่น ขออนุญาต ป.3 ขนาด 9 มม. เพื่อป้องกันชีวิตและทรัพย์สิน หรือ ต่ออายุโรงแรม..."
+                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-800 mb-1.5">
+                  รายละเอียดประกอบคำขอ / สถานที่ตั้ง / เลขที่ใบอนุญาตเดิม
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={permitDetails}
+                  onChange={(e) => setPermitDetails(e.target.value)}
+                  placeholder="ระบุเหตุผลความจำเป็น ที่ตั้งสถานประกอบการ หรือเลขที่ใบอนุญาตเดิม"
+                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-5 py-2.5 bg-blue-900 text-white text-sm font-medium rounded-lg hover:bg-blue-800 cursor-pointer"
+                >
+                  {user ? (submitting ? 'กำลังส่งคำขอ...' : 'ยื่นคำขออนุญาตออนไลน์') : 'เข้าสู่ระบบ Google เพื่อยื่นคำขอ'}
+                </button>
+              </div>
+            </form>
+
+            <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+              <h3 className="text-lg font-semibold text-slate-900 border-b border-slate-100 pb-3">
+                ติดตามสถานะคำขอใบอนุญาตของคุณ
+              </h3>
+              {!user ? (
+                <p className="text-sm text-slate-500 py-6">
+                  กรุณาเข้าสู่ระบบด้วย Google เพื่อติดตามผลพิจารณาใบอนุญาต
+                </p>
+              ) : permits.length === 0 ? (
+                <p className="text-sm text-slate-500 py-6">ยังไม่มีคำขอใบอนุญาตในระบบ</p>
+              ) : (
+                <div className="space-y-3">
+                  {permits.map((p) => {
+                    const catName =
+                      PERMIT_CATEGORIES.find((c) => c.id === p.permitCategory)?.name || p.permitCategory;
+                    return (
+                      <div key={p.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
+                        <div className="text-xs text-slate-500">
+                          <span>{catName}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span>{p.requestType === 'new' ? 'ขอใหม่' : 'ต่ออายุ'}</span>
+                        </div>
+                        <h4 className="text-sm font-semibold text-slate-900">{p.subjectTitle}</h4>
+                        <p className="text-xs text-slate-600">{p.details}</p>
+                        <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between text-xs">
+                          <span className="text-slate-500">สถานะพิจารณา:</span>
+                          <span
+                            className={`font-semibold ${
+                              p.status === 'approved'
+                                ? 'text-emerald-700'
+                                : p.status === 'rejected'
+                                ? 'text-red-700'
+                                : 'text-blue-900'
+                            }`}
+                          >
+                            {PERMIT_STATUS_LABEL[p.status]}
+                          </span>
+                        </div>
+                        {p.officerNote && (
+                          <p className="text-xs text-slate-700 bg-white p-2 rounded border border-slate-200">
+                            เจ้าหน้าที่: {p.officerNote}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Local Administration: Pathum Rat District Administrative Office Profile & 8 Subdistricts */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-5">
+              <div>
+                <p className="text-xs font-medium text-blue-900">
+                  งานปกครองท้องที่ · {PATHUM_RAT_DISTRICT_INFO.sourceLabel}
+                </p>
+                <h2 className="text-xl sm:text-2xl font-semibold text-slate-900 flex items-center gap-2 mt-1">
+                  <Building2 className="w-5 h-5 text-blue-900 shrink-0" />
+                  <span>{PATHUM_RAT_DISTRICT_INFO.officeName}</span>
+                </h2>
+                <p className="text-sm text-slate-600 mt-1 flex items-start gap-1.5">
+                  <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                  <span>{PATHUM_RAT_DISTRICT_INFO.address}</span>
+                </p>
+              </div>
+              <a
+                href={`tel:${PATHUM_RAT_DISTRICT_INFO.phone.replace(/-/g, '')}`}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-900 text-white text-sm font-medium rounded-xl hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 tabular-nums"
+              >
+                <Phone className="w-4 h-4" />
+                โทร / แฟกซ์ {PATHUM_RAT_DISTRICT_INFO.phone}
+              </a>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-slate-800 mb-1.5">
-                  ประเภทใบอนุญาต
-                </label>
-                <select
-                  value={permitCategory}
-                  onChange={(e) =>
-                    setPermitCategory(e.target.value as PermitRecord['permitCategory'])
-                  }
-                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm"
-                >
-                  {PERMIT_CATEGORIES.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
+            {/* Key Stats & Motto */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-5 space-y-4">
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                    คำขวัญอำเภอปทุมรัตต์
+                  </h3>
+                  <p className="text-sm font-medium text-slate-900 mt-1 leading-relaxed">
+                    “{PATHUM_RAT_DISTRICT_INFO.motto}”
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 pt-3 border-t border-slate-100">
+                  <div>
+                    <div className="text-xs text-slate-500">พื้นที่อำเภอ</div>
+                    <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+                      {PATHUM_RAT_DISTRICT_INFO.areaSqKm}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500">การปกครองท้องที่</div>
+                    <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+                      {PATHUM_RAT_DISTRICT_INFO.totalTambons} ตำบล · {PATHUM_RAT_DISTRICT_INFO.totalVillages} หมู่บ้าน
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500">องค์กรปกครองท้องถิ่น</div>
+                    <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+                      9 แห่ง
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 space-y-1.5">
+                  <h3 className="text-xs font-semibold text-slate-500">ประวัติการจัดตั้งอำเภอ</h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {PATHUM_RAT_DISTRICT_INFO.historySummary}
+                  </p>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 space-y-2">
+                  <h3 className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
+                    <Compass className="w-3.5 h-3.5 text-blue-900" />
+                    อาณาเขตติดต่อ
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                    {PATHUM_RAT_DISTRICT_INFO.borders.map((b) => (
+                      <div key={b.direction} className="text-slate-700">
+                        <span className="font-semibold text-slate-900">{b.direction}:</span>{' '}
+                        {b.neighbor}
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-800 mb-1.5">
-                  ลักษณะคำขอ
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPermitReqType('new')}
-                    className={`py-2.5 px-3 rounded-lg text-sm font-medium border cursor-pointer ${
-                      permitReqType === 'new'
-                        ? 'bg-blue-900 text-white border-blue-900'
-                        : 'bg-white text-slate-700 border-slate-300'
-                    }`}
-                  >
-                    ยื่นคำขอใหม่
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPermitReqType('renew')}
-                    className={`py-2.5 px-3 rounded-lg text-sm font-medium border cursor-pointer ${
-                      permitReqType === 'renew'
-                        ? 'bg-blue-900 text-white border-blue-900'
-                        : 'bg-white text-slate-700 border-slate-300'
-                    }`}
-                  >
-                    ต่ออายุใบอนุญาต
-                  </button>
+
+              {/* 8 Subdistricts Table */}
+              <div className="lg:col-span-7">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    เขตการปกครองส่วนภูมิภาคและท้องถิ่น (8 ตำบล · {PATHUM_RAT_DISTRICT_INFO.localOrgSummary})
+                  </h3>
+                </div>
+                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                      <tr>
+                        <th className="py-2.5 px-3 font-semibold">ตำบล</th>
+                        <th className="py-2.5 px-3 font-semibold whitespace-nowrap">จำนวนหมู่บ้าน</th>
+                        <th className="py-2.5 px-3 font-semibold">องค์กรปกครองส่วนท้องถิ่น</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                      {PATHUM_RAT_DISTRICT_INFO.tambons.map((t) => (
+                        <tr
+                          key={t.name}
+                          className="hover:bg-slate-50/60 transition-colors"
+                        >
+                          <td className="py-2.5 px-3 font-medium text-slate-900 whitespace-nowrap">
+                            {t.name}
+                            {t.note && (
+                              <span className="block text-[11px] font-normal text-blue-900">
+                                {t.note}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
+                            {t.villagesCount} หมู่บ้าน
+                          </td>
+                          <td className="py-2.5 px-3">{t.localAuthorities}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>
-
-            <div>
-              <label className="block text-sm font-medium text-slate-800 mb-1.5">
-                ชื่อกิจการ / อาวุธปืน / มูลนิธิ หรือหัวข้อคำขอ
-              </label>
-              <input
-                type="text"
-                required
-                value={permitTitle}
-                onChange={(e) => setPermitTitle(e.target.value)}
-                placeholder="เช่น ขออนุญาต ป.3 ขนาด 9 มม. เพื่อป้องกันชีวิตและทรัพย์สิน หรือ ต่ออายุโรงแรม..."
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-slate-800 mb-1.5">
-                รายละเอียดประกอบคำขอ / สถานที่ตั้ง / เลขที่ใบอนุญาตเดิม
-              </label>
-              <textarea
-                rows={3}
-                required
-                value={permitDetails}
-                onChange={(e) => setPermitDetails(e.target.value)}
-                placeholder="ระบุเหตุผลความจำเป็น ที่ตั้งสถานประกอบการ หรือเลขที่ใบอนุญาตเดิม"
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-
-            <div className="flex flex-wrap gap-3">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="px-5 py-2.5 bg-blue-900 text-white text-sm font-medium rounded-lg hover:bg-blue-800 cursor-pointer"
-              >
-                {user ? (submitting ? 'กำลังส่งคำขอ...' : 'ยื่นคำขออนุญาตออนไลน์') : 'เข้าสู่ระบบ Google เพื่อยื่นคำขอ'}
-              </button>
-            </div>
-          </form>
-
-          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-            <h3 className="text-lg font-semibold text-slate-900 border-b border-slate-100 pb-3">
-              ติดตามสถานะคำขอใบอนุญาตของคุณ
-            </h3>
-            {!user ? (
-              <p className="text-sm text-slate-500 py-6">
-                กรุณาเข้าสู่ระบบด้วย Google เพื่อติดตามผลพิจารณาใบอนุญาต
-              </p>
-            ) : permits.length === 0 ? (
-              <p className="text-sm text-slate-500 py-6">ยังไม่มีคำขอใบอนุญาตในระบบ</p>
-            ) : (
-              <div className="space-y-3">
-                {permits.map((p) => {
-                  const catName =
-                    PERMIT_CATEGORIES.find((c) => c.id === p.permitCategory)?.name || p.permitCategory;
-                  return (
-                    <div key={p.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
-                      <div className="text-xs text-slate-500">
-                        <span>{catName}</span>
-                        <span aria-hidden="true"> · </span>
-                        <span>{p.requestType === 'new' ? 'ขอใหม่' : 'ต่ออายุ'}</span>
-                      </div>
-                      <h4 className="text-sm font-semibold text-slate-900">{p.subjectTitle}</h4>
-                      <p className="text-xs text-slate-600">{p.details}</p>
-                      <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between text-xs">
-                        <span className="text-slate-500">สถานะพิจารณา:</span>
-                        <span
-                          className={`font-semibold ${
-                            p.status === 'approved'
-                              ? 'text-emerald-700'
-                              : p.status === 'rejected'
-                              ? 'text-red-700'
-                              : 'text-blue-900'
-                          }`}
-                        >
-                          {PERMIT_STATUS_LABEL[p.status]}
-                        </span>
-                      </div>
-                      {p.officerNote && (
-                        <p className="text-xs text-slate-700 bg-white p-2 rounded border border-slate-200">
-                          เจ้าหน้าที่: {p.officerNote}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -1212,272 +1319,60 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
         </div>
       )}
 
-      {/* Division 4: Local Admin & Security (Pathum Rat Info + Disaster Relief + Anonymous Security Tip + Community Leaders Directory) */}
+      {/* Division 4: Security & Public Order (Separated from Local Admin) */}
       {activeDivision === 'local_admin' && (
         <div className="space-y-8">
-          {/* Verified amphoe.com Pathum Rat District Administrative Office Profile */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-5">
+          {/* Security Operations Overview */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
               <div>
-                <p className="text-xs font-medium text-blue-900">
-                  {PATHUM_RAT_DISTRICT_INFO.sourceLabel}
-                </p>
-                <h2 className="text-xl sm:text-2xl font-semibold text-slate-900 flex items-center gap-2 mt-1">
-                  <Building2 className="w-5 h-5 text-blue-900 shrink-0" />
-                  <span>{PATHUM_RAT_DISTRICT_INFO.officeName}</span>
+                <h2 className="text-xl font-semibold text-slate-900 flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-700" />
+                  งานความมั่นคงและการรักษาความสงบเรียบร้อย
                 </h2>
-                <p className="text-sm text-slate-600 mt-1 flex items-start gap-1.5">
-                  <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                  <span>{PATHUM_RAT_DISTRICT_INFO.address}</span>
+                <p className="text-sm text-slate-500 mt-1">
+                  กลุ่ม/ฝ่ายความมั่นคง ที่ว่าการอำเภอปทุมรัตต์ ดูแลการป้องกันและปราบปรามยาเสพติด จัดระเบียบสังคม และชุดปฏิบัติการพิเศษฝ่ายปกครอง (อส.)
                 </p>
               </div>
               <a
                 href={`tel:${PATHUM_RAT_DISTRICT_INFO.phone.replace(/-/g, '')}`}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-900 text-white text-sm font-medium rounded-xl hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 tabular-nums"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 text-white text-sm font-medium rounded-xl hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 tabular-nums"
               >
                 <Phone className="w-4 h-4" />
-                โทร / แฟกซ์ {PATHUM_RAT_DISTRICT_INFO.phone}
+                ศูนย์ประสานงาน {PATHUM_RAT_DISTRICT_INFO.phone}
               </a>
             </div>
 
-            {/* Key Stats & Motto */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-5 space-y-4">
-                <div>
-                  <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                    คำขวัญอำเภอปทุมรัตต์
-                  </h3>
-                  <p className="text-sm font-medium text-slate-900 mt-1 leading-relaxed">
-                    “{PATHUM_RAT_DISTRICT_INFO.motto}”
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-3 gap-3 pt-3 border-t border-slate-100">
-                  <div>
-                    <div className="text-xs text-slate-500">พื้นที่อำเภอ</div>
-                    <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
-                      {PATHUM_RAT_DISTRICT_INFO.areaSqKm}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-slate-500">การปกครองท้องที่</div>
-                    <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
-                      {PATHUM_RAT_DISTRICT_INFO.totalTambons} ตำบล · {PATHUM_RAT_DISTRICT_INFO.totalVillages} หมู่บ้าน
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-slate-500">องค์กรปกครองท้องถิ่น</div>
-                    <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
-                      9 แห่ง
-                    </div>
-                  </div>
-                </div>
-
-                <div className="pt-3 border-t border-slate-100 space-y-1.5">
-                  <h3 className="text-xs font-semibold text-slate-500">ประวัติการจัดตั้งอำเภอ</h3>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {PATHUM_RAT_DISTRICT_INFO.historySummary}
-                  </p>
-                </div>
-
-                <div className="pt-3 border-t border-slate-100 space-y-2">
-                  <h3 className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
-                    <Compass className="w-3.5 h-3.5 text-blue-900" />
-                    อาณาเขตติดต่อ
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-                    {PATHUM_RAT_DISTRICT_INFO.borders.map((b) => (
-                      <div key={b.direction} className="text-slate-700">
-                        <span className="font-semibold text-slate-900">{b.direction}:</span>{' '}
-                        {b.neighbor}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* 8 Subdistricts Table */}
-              <div className="lg:col-span-7">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    เขตการปกครองส่วนภูมิภาคและท้องถิ่น (8 ตำบล · {PATHUM_RAT_DISTRICT_INFO.localOrgSummary})
-                  </h3>
-                </div>
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                      <tr>
-                        <th className="py-2.5 px-3 font-semibold">ตำบล</th>
-                        <th className="py-2.5 px-3 font-semibold whitespace-nowrap">จำนวนหมู่บ้าน</th>
-                        <th className="py-2.5 px-3 font-semibold">องค์กรปกครองส่วนท้องถิ่น</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {PATHUM_RAT_DISTRICT_INFO.tambons.map((t) => (
-                        <tr
-                          key={t.name}
-                          onClick={() => {
-                            setLeaderSubdistrictFilter(t.name);
-                            setDisasterSubdistrict(t.name);
-                          }}
-                          className="hover:bg-slate-50/80 cursor-pointer transition-colors"
-                          title={`คลิกเพื่อกรองข้อมูลเฉพาะ ${t.name}`}
-                        >
-                          <td className="py-2.5 px-3 font-medium text-slate-900 whitespace-nowrap">
-                            {t.name}
-                            {t.note && (
-                              <span className="block text-[11px] font-normal text-blue-900">
-                                {t.note}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
-                            {t.villagesCount} หมู่บ้าน
-                          </td>
-                          <td className="py-2.5 px-3">{t.localAuthorities}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <p className="text-[11px] text-slate-500 mt-2">
-                  คลิกที่รายชื่อตำบลในตารางเพื่อกรองทำเนียบประสานงานและแบบฟอร์มแจ้งเหตุเฉพาะตำบลนั้น
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1.5">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  ป้องกันและปราบปรามยาเสพติด
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  ศูนย์ปฏิบัติการป้องกันและปราบปรามยาเสพติดอำเภอ (ศป.ปส.อ.) รับแจ้งเบาะแสผู้ค้า-ผู้เสพ และประสานส่งต่อเข้าสู่กระบวนการบำบัดฟื้นฟู
                 </p>
               </div>
-            </div>
-
-            {/* Personnel & Organization Chart of Pathum Rat District Administrative Office */}
-            <div id="personnel-org" className="pt-6 border-t border-slate-100 space-y-5 scroll-mt-20">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                    <Users className="w-4 h-4 text-blue-900 shrink-0" />
-                    <span>ข้อมูลผู้บริหารตามโครงสร้างของที่ทำการปกครองอำเภอปทุมรัตต์</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    จังหวัดร้อยเอ็ด · {PATHUM_RAT_DISTRICT_INFO.personnelOrg.asOfDate}
-                  </p>
-                </div>
-                <a
-                  href={PATHUM_RAT_DISTRICT_INFO.personnelOrg.pdfPath}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-blue-900 hover:bg-slate-100 transition-colors self-start sm:self-auto whitespace-nowrap"
-                >
-                  <FileText className="w-3.5 h-3.5 shrink-0" />
-                  <span>ดูเอกสารผังบุคลากร (PDF)</span>
-                </a>
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1.5">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  จัดระเบียบสังคมและความสงบเรียบร้อย
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  ตรวจสอบสถานบริการ การพนัน อาวุธปืนผิดกฎหมาย และการค้ามนุษย์ ร่วมกับกองร้อยอาสารักษาดินแดน (อส.) และตำรวจในพื้นที่
+                </p>
               </div>
-
-              {/* Tier 1: District Chief */}
-              <div className="flex flex-col items-center">
-                <div className="w-full max-w-md rounded-xl border border-blue-900 bg-blue-950 text-white px-5 py-4 flex flex-col items-center text-center gap-2.5">
-                  <img
-                    src={PATHUM_RAT_DISTRICT_INFO.personnelOrg.districtChief.photoUrl}
-                    alt={PATHUM_RAT_DISTRICT_INFO.personnelOrg.districtChief.name}
-                    className="w-24 h-28 object-cover object-top rounded-lg border-2 border-blue-200/80 bg-blue-900 shadow-sm"
-                  />
-                  <div className="space-y-1">
-                    <div className="text-base font-semibold">
-                      ({PATHUM_RAT_DISTRICT_INFO.personnelOrg.districtChief.name})
-                    </div>
-                    <div className="text-xs font-medium text-blue-200">
-                      {PATHUM_RAT_DISTRICT_INFO.personnelOrg.districtChief.position}
-                    </div>
-                    <a
-                      href={`tel:${PATHUM_RAT_DISTRICT_INFO.personnelOrg.districtChief.phone.replace(/\s+/g, '')}`}
-                      className="inline-flex items-center gap-1 text-xs text-blue-100 hover:text-white tabular-nums pt-0.5"
-                    >
-                      <Phone className="w-3 h-3" />
-                      <span>โทร. {PATHUM_RAT_DISTRICT_INFO.personnelOrg.districtChief.phone}</span>
-                    </a>
-                  </div>
-                </div>
-
-                {/* Vertical connector */}
-                <div className="w-px h-5 bg-slate-300" aria-hidden="true" />
-
-                {/* Tier 2: Head of Administration Group */}
-                <div className="w-full max-w-md rounded-xl border border-blue-200 bg-blue-50/70 px-5 py-4 flex flex-col items-center text-center gap-2.5">
-                  <img
-                    src={PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.photoUrl}
-                    alt={PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.name}
-                    className="w-20 h-24 object-cover object-top rounded-lg border border-blue-300 bg-white shadow-sm"
-                  />
-                  <div className="space-y-1">
-                    <div className="text-sm font-semibold text-slate-900">
-                      ({PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.name})
-                    </div>
-                    <div className="text-xs font-medium text-blue-900">
-                      {PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.position}{' '}
-                      {PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.unitLabel}
-                    </div>
-                    <a
-                      href={`tel:${PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.phone.replace(/\s+/g, '')}`}
-                      className="inline-flex items-center gap-1 text-xs text-slate-700 hover:text-blue-900 tabular-nums pt-0.5"
-                    >
-                      <Phone className="w-3 h-3 text-blue-900" />
-                      <span>โทร. {PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.phone}</span>
-                    </a>
-                  </div>
-                </div>
-
-                {/* Branch connector */}
-                <div className="w-px h-5 bg-slate-300" aria-hidden="true" />
-                <div className="hidden lg:block w-3/4 h-px bg-slate-300" aria-hidden="true" />
-              </div>
-
-              {/* Tier 3: 6 Operational Groups */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {PATHUM_RAT_DISTRICT_INFO.personnelOrg.units.map((unit) => (
-                  <div
-                    key={unit.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div className="space-y-1 border-b border-slate-200/80 pb-2.5">
-                      <h4 className="text-sm font-semibold text-blue-950">{unit.unitName}</h4>
-                      <p className="text-xs text-slate-500 leading-relaxed">{unit.scope}</p>
-                    </div>
-                    <div className="space-y-3">
-                      {unit.members.map((m, idx) => (
-                        <div
-                          key={`${unit.id}-${m.name}-${idx}`}
-                          className={`flex items-start gap-3 text-xs ${
-                            idx > 0 ? 'pt-3 border-t border-slate-200/70' : ''
-                          }`}
-                        >
-                          <img
-                            src={m.photoUrl}
-                            alt={m.name}
-                            className="w-16 h-20 object-cover object-top rounded-lg border border-slate-300 bg-white shrink-0 shadow-xs"
-                          />
-                          <div className="space-y-0.5 min-w-0">
-                            <div className="font-semibold text-slate-900 leading-snug">
-                              ({m.name})
-                            </div>
-                            <div className="text-slate-700 leading-snug">
-                              {m.position}
-                              {m.unitLabel ? ` · ${m.unitLabel}` : ''}
-                            </div>
-                            <a
-                              href={`tel:${m.phone.replace(/\s+/g, '')}`}
-                              className="inline-flex items-center gap-1 text-blue-900 hover:underline tabular-nums pt-1"
-                            >
-                              <Phone className="w-3 h-3 shrink-0" />
-                              <span>โทร. {m.phone}</span>
-                            </a>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1.5">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  สายด่วนความมั่นคงและเหตุฉุกเฉิน
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed tabular-nums">
+                  ศูนย์ดำรงธรรม 1567 · แจ้งเหตุด่วน 191 · แจ้งเบาะแสยาเสพติด ป.ป.ส. 1386 · อำเภอปทุมรัตต์ {PATHUM_RAT_DISTRICT_INFO.phone}
+                </p>
               </div>
             </div>
           </div>
 
+          {/* Disaster Relief (Security & Public Safety Division) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Disaster Report Form */}
             <form
               onSubmit={handleSubmitDisaster}
               className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5"
@@ -1488,7 +1383,7 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
                   แจ้งเหตุสาธารณภัยและขอรับความช่วยเหลือ
                 </h2>
                 <p className="text-sm text-slate-500 mt-1">
-                  แจ้งภัยพิบัติน้ำท่วม ไฟไหม้ ภัยแล้ง หรือวาตภัย เพื่อประสานขอรับถุงยังชีพและเงินเยียวยา
+                  แจ้งภัยพิบัติน้ำท่วม ไฟไหม้ ภัยแล้ง หรือวาตภัย เพื่อประสานสำรวจความเสียหายและขอรับถุงยังชีพ-เงินเยียวยา
                 </p>
               </div>
 
@@ -1649,7 +1544,7 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
             </div>
           </div>
 
-          {/* Anonymous Narcotics & Crime Tip (Security merged into Division 04) */}
+          {/* Anonymous Narcotics & Crime Tip */}
           <form
             onSubmit={handleSubmitAnonymousTip}
             className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5"
@@ -1757,72 +1652,6 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
                 : 'ยืนยันตัวตนเพื่อป้องกันสแปมและส่งเบาะแสแบบปกปิดตัวตน'}
             </button>
           </form>
-
-          {/* Community Leaders Directory */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-              <div>
-                <h3 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
-                  <Users className="w-5 h-5 text-blue-900" />
-                  ศูนย์ประสานงานผู้นำชุมชนและ อปท. รายตำบล (อ.ปทุมรัตต์)
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  ข้อมูลประสานงานกำนัน ผู้ใหญ่บ้าน ชรบ. และ อปท. ทั้ง 8 ตำบล ผ่านที่ทำการปกครองอำเภอปทุมรัตต์ โทร 0-4358-7170
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                  <input
-                    type="text"
-                    value={leaderSearch}
-                    onChange={(e) => setLeaderSearch(e.target.value)}
-                    placeholder="ค้นหาชื่อ ตำแหน่ง หมู่บ้าน..."
-                    className="pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm w-56"
-                  />
-                </div>
-                <select
-                  value={leaderSubdistrictFilter}
-                  onChange={(e) => setLeaderSubdistrictFilter(e.target.value)}
-                  className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                >
-                  <option value="ทั้งหมด">ทุกตำบล</option>
-                  {SUBDISTRICTS.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              {filteredLeaders.map((leader) => (
-                <div
-                  key={leader.id}
-                  className="p-4 rounded-xl border border-slate-200 bg-slate-50/40 flex flex-col justify-between gap-3"
-                >
-                  <div>
-                    <div className="text-xs text-slate-500">
-                      <span className="font-semibold text-blue-900">{leader.role}</span>
-                      <span aria-hidden="true"> · </span>
-                      <span>{leader.subdistrict}</span>
-                    </div>
-                    <h4 className="text-sm font-semibold text-slate-900 mt-1">{leader.name}</h4>
-                    <p className="text-xs text-slate-600 mt-0.5">{leader.village}</p>
-                    <p className="text-xs text-slate-500 mt-2 leading-relaxed">{leader.dutyNote}</p>
-                  </div>
-                  <a
-                    href={`tel:${leader.phone.replace(/-/g, '')}`}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-800 hover:bg-slate-100 tabular-nums"
-                  >
-                    <Phone className="w-3.5 h-3.5 text-blue-900" />
-                    โทร {leader.phone}
-                  </a>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
       )}
 
@@ -1862,6 +1691,138 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
                   <p className="text-[11px] text-slate-500 tabular-nums pt-1 border-t border-slate-200/70">
                     เวลาทำการ: {desk.hours}
                   </p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Personnel & Organization Chart of Pathum Rat District Administrative Office */}
+          <div
+            id="personnel-org"
+            className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5 scroll-mt-20"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+                  <Users className="w-5 h-5 text-blue-900 shrink-0" />
+                  <span>ข้อมูลผู้บริหารตามโครงสร้างของที่ทำการปกครองอำเภอปทุมรัตต์</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  จังหวัดร้อยเอ็ด · {PATHUM_RAT_DISTRICT_INFO.personnelOrg.asOfDate}
+                </p>
+              </div>
+              <a
+                href={PATHUM_RAT_DISTRICT_INFO.personnelOrg.pdfPath}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-blue-900 hover:bg-slate-100 transition-colors self-start sm:self-auto whitespace-nowrap"
+              >
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span>ดูเอกสารผังบุคลากร (PDF)</span>
+              </a>
+            </div>
+
+            {/* Tier 1: District Chief */}
+            <div className="flex flex-col items-center">
+              <div className="w-full max-w-md rounded-xl border border-blue-900 bg-blue-950 text-white px-5 py-4 flex flex-col items-center text-center gap-2.5">
+                <img
+                  src={PATHUM_RAT_DISTRICT_INFO.personnelOrg.districtChief.photoUrl}
+                  alt={PATHUM_RAT_DISTRICT_INFO.personnelOrg.districtChief.name}
+                  className="w-24 h-28 object-cover object-top rounded-lg border-2 border-blue-200/80 bg-blue-900 shadow-sm"
+                />
+                <div className="space-y-1">
+                  <div className="text-base font-semibold">
+                    ({PATHUM_RAT_DISTRICT_INFO.personnelOrg.districtChief.name})
+                  </div>
+                  <div className="text-xs font-medium text-blue-200">
+                    {PATHUM_RAT_DISTRICT_INFO.personnelOrg.districtChief.position}
+                  </div>
+                  <a
+                    href={`tel:${PATHUM_RAT_DISTRICT_INFO.personnelOrg.districtChief.phone.replace(/\s+/g, '')}`}
+                    className="inline-flex items-center gap-1 text-xs text-blue-100 hover:text-white tabular-nums pt-0.5"
+                  >
+                    <Phone className="w-3 h-3" />
+                    <span>โทร. {PATHUM_RAT_DISTRICT_INFO.personnelOrg.districtChief.phone}</span>
+                  </a>
+                </div>
+              </div>
+
+              {/* Vertical connector */}
+              <div className="w-px h-5 bg-slate-300" aria-hidden="true" />
+
+              {/* Tier 2: Head of Administration Group */}
+              <div className="w-full max-w-md rounded-xl border border-blue-200 bg-blue-50/70 px-5 py-4 flex flex-col items-center text-center gap-2.5">
+                <img
+                  src={PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.photoUrl}
+                  alt={PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.name}
+                  className="w-20 h-24 object-cover object-top rounded-lg border border-blue-300 bg-white shadow-sm"
+                />
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold text-slate-900">
+                    ({PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.name})
+                  </div>
+                  <div className="text-xs font-medium text-blue-900">
+                    {PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.position}{' '}
+                    {PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.unitLabel}
+                  </div>
+                  <a
+                    href={`tel:${PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.phone.replace(/\s+/g, '')}`}
+                    className="inline-flex items-center gap-1 text-xs text-slate-700 hover:text-blue-900 tabular-nums pt-0.5"
+                  >
+                    <Phone className="w-3 h-3 text-blue-900" />
+                    <span>โทร. {PATHUM_RAT_DISTRICT_INFO.personnelOrg.headOfAdminGroup.phone}</span>
+                  </a>
+                </div>
+              </div>
+
+              {/* Branch connector */}
+              <div className="w-px h-5 bg-slate-300" aria-hidden="true" />
+              <div className="hidden lg:block w-3/4 h-px bg-slate-300" aria-hidden="true" />
+            </div>
+
+            {/* Tier 3: 6 Operational Groups */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {PATHUM_RAT_DISTRICT_INFO.personnelOrg.units.map((unit) => (
+                <div
+                  key={unit.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1 border-b border-slate-200/80 pb-2.5">
+                    <h4 className="text-sm font-semibold text-blue-950">{unit.unitName}</h4>
+                    <p className="text-xs text-slate-500 leading-relaxed">{unit.scope}</p>
+                  </div>
+                  <div className="space-y-3">
+                    {unit.members.map((m, idx) => (
+                      <div
+                        key={`${unit.id}-${m.name}-${idx}`}
+                        className={`flex items-start gap-3 text-xs ${
+                          idx > 0 ? 'pt-3 border-t border-slate-200/70' : ''
+                        }`}
+                      >
+                        <img
+                          src={m.photoUrl}
+                          alt={m.name}
+                          className="w-16 h-20 object-cover object-top rounded-lg border border-slate-300 bg-white shrink-0 shadow-xs"
+                        />
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="font-semibold text-slate-900 leading-snug">
+                            ({m.name})
+                          </div>
+                          <div className="text-slate-700 leading-snug">
+                            {m.position}
+                            {m.unitLabel ? ` · ${m.unitLabel}` : ''}
+                          </div>
+                          <a
+                            href={`tel:${m.phone.replace(/\s+/g, '')}`}
+                            className="inline-flex items-center gap-1 text-blue-900 hover:underline tabular-nums pt-1"
+                          >
+                            <Phone className="w-3 h-3 shrink-0" />
+                            <span>โทร. {m.phone}</span>
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ))}
             </div>
