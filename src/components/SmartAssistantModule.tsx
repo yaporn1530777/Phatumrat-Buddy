@@ -70,7 +70,7 @@ export const SmartAssistantModule: React.FC<SmartAssistantModuleProps> = ({
 
   const handleAsk = async (promptText?: string) => {
     const q = (promptText ?? question).trim();
-    if (!q) return;
+    if (!q || loading) return;
     if (promptText) setQuestion(promptText);
 
     setLoading(true);
@@ -79,54 +79,75 @@ export const SmartAssistantModule: React.FC<SmartAssistantModuleProps> = ({
     setSaveSuccess(null);
 
     const callAssistantOnce = async () => {
-      const res = await fetch('/api/assistant', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({ question: q }),
-      });
-
-      const rawBody = await res.text();
-      let data: Record<string, unknown> | null = null;
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 24000);
       try {
-        data = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : null;
-      } catch {
+        const res = await fetch('/api/assistant', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ question: q }),
+          signal: controller.signal,
+        });
+
+        const rawBody = await res.text();
+        let data: Record<string, unknown> | null = null;
+        try {
+          const parsed = rawBody ? (JSON.parse(rawBody) as unknown) : null;
+          data =
+            parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+              ? (parsed as Record<string, unknown>)
+              : null;
+        } catch {
+          return {
+            ok: false as const,
+            retryable: true,
+            status: res.status || 502,
+            errorMessage:
+              'เซิร์ฟเวอร์ผู้ช่วย AI ตอบกลับผิดรูปแบบชั่วคราว (อาจอยู่ระหว่างรีเฟรชหรือหมดเวลาเชื่อมต่อ) กรุณากด "ลองใหม่อีกครั้ง" ครับ',
+          };
+        }
+
+        if (!res.ok || !data) {
+          const retryable = Boolean(data?.retryable) || res.status >= 500 || res.status === 429 || !data;
+          const errMsg =
+            typeof data?.error === 'string' && data.error
+              ? data.error
+              : `ไม่สามารถเชื่อมต่อผู้ช่วย AI ได้ชั่วคราว (สถานะ ${res.status || 'ว่าง'}) กรุณากด "ลองใหม่อีกครั้ง" ครับ`;
+          return {
+            ok: false as const,
+            retryable,
+            status: res.status,
+            errorMessage: errMsg,
+          };
+        }
+
+        return {
+          ok: true as const,
+          data: data as unknown as SmartAssistantResponse,
+        };
+      } catch (fetchErr) {
+        const isAbort = fetchErr instanceof Error && fetchErr.name === 'AbortError';
         return {
           ok: false as const,
           retryable: true,
-          status: res.status || 502,
-          errorMessage:
-            'เซิร์ฟเวอร์ผู้ช่วย AI ตอบกลับผิดรูปแบบชั่วคราว (อาจอยู่ระหว่างรีเฟรชหรือหมดเวลาเชื่อมต่อ) กรุณากด "ลองใหม่อีกครั้ง" ครับ',
+          status: isAbort ? 504 : 0,
+          errorMessage: isAbort
+            ? 'การวิเคราะห์เคสใช้เวลานานเกินกำหนดชั่วคราว กรุณากด "ลองใหม่อีกครั้ง" ครับ'
+            : 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ผู้ช่วย AI ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง',
         };
+      } finally {
+        window.clearTimeout(timeoutId);
       }
-
-      if (!res.ok || !data) {
-        const retryable = Boolean(data?.retryable) || res.status >= 500 || res.status === 429;
-        const errMsg =
-          typeof data?.error === 'string' && data.error
-            ? data.error
-            : 'เกิดข้อผิดพลาดในการวิเคราะห์เคส';
-        return {
-          ok: false as const,
-          retryable,
-          status: res.status,
-          errorMessage: errMsg,
-        };
-      }
-
-      return {
-        ok: true as const,
-        data: data as unknown as SmartAssistantResponse,
-      };
     };
 
     try {
       let attemptResult = await callAssistantOnce();
       if (!attemptResult.ok && attemptResult.retryable && attemptResult.status !== 429) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await new Promise((resolve) => setTimeout(resolve, 1200));
         attemptResult = await callAssistantOnce();
       }
 
@@ -136,18 +157,35 @@ export const SmartAssistantModule: React.FC<SmartAssistantModuleProps> = ({
       }
 
       const typedData = attemptResult.data;
-      setResult(typedData);
-      const items: ChecklistItem[] = (typedData.checklist || []).slice(0, 20).map(
-        (
-          c: { id?: string; label: string; note?: string },
-          idx: number
-        ) => ({
-          id: (c.id || `item-${idx + 1}`).slice(0, 40),
-          label: String(c.label || '').slice(0, 180),
-          note: String(c.note || '').slice(0, 220),
-          checked: false,
-        })
-      );
+      const safeTitle = String(typedData.title || 'คำแนะนำและรายการเตรียมเอกสาร');
+      const safeAnswer = String(typedData.answer || '');
+      if (!safeAnswer.trim()) {
+        setCanRetry(true);
+        throw new Error('ระบบไม่ได้รับข้อความคำตอบจาก AI กรุณากด "ลองใหม่อีกครั้ง" ครับ');
+      }
+
+      setResult({
+        ...typedData,
+        title: safeTitle,
+        answer: safeAnswer,
+        recommendedServiceName: String(
+          typedData.recommendedServiceName || 'ติดต่อสอบถามเจ้าหน้าที่อำเภอปทุมรัตต์'
+        ),
+        estimatedDuration: String(typedData.estimatedDuration || '15-30 นาที'),
+      });
+      const items: ChecklistItem[] = (Array.isArray(typedData.checklist) ? typedData.checklist : [])
+        .slice(0, 20)
+        .map(
+          (
+            c: { id?: string; label?: string; note?: string },
+            idx: number
+          ) => ({
+            id: String(c?.id || `item-${idx + 1}`).slice(0, 40),
+            label: String(c?.label || `ขั้นตอนที่ ${idx + 1}`).slice(0, 180),
+            note: String(c?.note || '').slice(0, 220),
+            checked: false,
+          })
+        );
       setDraftChecklist(items);
     } catch (err) {
       const raw = err instanceof Error ? err.message : 'ไม่สามารถติดต่อผู้ช่วย AI ได้';

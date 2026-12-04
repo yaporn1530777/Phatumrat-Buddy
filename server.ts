@@ -170,19 +170,87 @@ app.post('/api/assistant', async (req, res) => {
       },
     };
 
-    const attempts: Array<{ model: string; thinkingLevel: ThinkingLevel; delayMs: number }> = [
-      { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
-      { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 600 },
-      { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.LOW, delayMs: 1400 },
-      { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 2200 },
+    const parseAssistantJson = (text: string) => {
+      const stripped = text
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+
+      let candidate = stripped;
+      const firstBrace = stripped.indexOf('{');
+      const lastBrace = stripped.lastIndexOf('}');
+      if (firstBrace !== -1 && lastBrace > firstBrace) {
+        candidate = stripped.slice(firstBrace, lastBrace + 1);
+      }
+
+      const raw = JSON.parse(candidate) as Record<string, unknown> | null;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error('503 Invalid JSON object from Gemini model');
+      }
+
+      const answer = typeof raw.answer === 'string' ? raw.answer.trim() : '';
+      if (!answer) {
+        throw new Error('503 Empty answer field from Gemini model');
+      }
+
+      const validDivisions = new Set([
+        'registration',
+        'licensing',
+        'damrongdhama',
+        'local_admin',
+        'district_office',
+      ]);
+      const rawDiv =
+        typeof raw.recommendedDivision === 'string' ? raw.recommendedDivision.trim() : '';
+      const recommendedDivision = validDivisions.has(rawDiv) ? rawDiv : 'registration';
+
+      const checklistRaw = Array.isArray(raw.checklist) ? raw.checklist : [];
+      const checklist = checklistRaw
+        .slice(0, 20)
+        .map((item, idx) => {
+          const obj =
+            item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+          return {
+            id: String(obj.id || `item-${idx + 1}`).slice(0, 40),
+            label: String(obj.label || `ขั้นตอนที่ ${idx + 1}`).slice(0, 180),
+            note: String(obj.note || '').slice(0, 220),
+            required: typeof obj.required === 'boolean' ? obj.required : true,
+          };
+        })
+        .filter((item) => item.label.trim().length > 0);
+
+      return {
+        title:
+          typeof raw.title === 'string' && raw.title.trim()
+            ? raw.title.trim().slice(0, 200)
+            : 'คำแนะนำและรายการเตรียมเอกสาร',
+        answer,
+        recommendedDivision,
+        recommendedServiceName:
+          typeof raw.recommendedServiceName === 'string' && raw.recommendedServiceName.trim()
+            ? raw.recommendedServiceName.trim().slice(0, 160)
+            : 'ติดต่อสอบถามเจ้าหน้าที่อำเภอปทุมรัตต์',
+        estimatedDuration:
+          typeof raw.estimatedDuration === 'string' && raw.estimatedDuration.trim()
+            ? raw.estimatedDuration.trim().slice(0, 80)
+            : '15-30 นาที',
+        checklist,
+      };
+    };
+
+    const attempts: Array<{ model: string; thinkingLevel: ThinkingLevel; delayMs: number; timeoutMs: number }> = [
+      { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.LOW, delayMs: 0, timeoutMs: 10000 },
+      { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 300, timeoutMs: 8500 },
+      { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 500, timeoutMs: 8500 },
     ];
 
     let lastErr: unknown = null;
-    let rawText = '';
+    let parsedResult: ReturnType<typeof parseAssistantJson> | null = null;
 
     for (const attempt of attempts) {
       if (attempt.delayMs > 0) {
-        const jitter = Math.floor(Math.random() * 250);
+        const jitter = Math.floor(Math.random() * 150);
         await sleep(attempt.delayMs + jitter);
       }
       try {
@@ -195,36 +263,30 @@ app.post('/api/assistant', async (req, res) => {
               thinkingConfig: { thinkingLevel: attempt.thinkingLevel },
             },
           }),
-          15000
+          attempt.timeoutMs
         );
         const text = (response.text ?? '').trim();
         if (!text) {
-          throw new Error('Empty response from Gemini model');
+          throw new Error('503 Empty response from Gemini model');
         }
-        rawText = text;
+        parsedResult = parseAssistantJson(text);
         lastErr = null;
         break;
       } catch (err: unknown) {
         lastErr = err;
         const info = extractGeminiErrorInfo(err);
-        if (!isRetryableGeminiError(info)) {
+        if (!isRetryableGeminiError(info) && !(err instanceof SyntaxError)) {
           throw err;
         }
-        console.warn(`Gemini transient error on ${attempt.model} (code=${info.code ?? 'unknown'}): retrying...`);
+        console.warn(`Gemini transient/parse error on ${attempt.model} (code=${info.code ?? 'unknown'}): retrying...`);
       }
     }
 
-    if (lastErr) {
-      throw lastErr;
+    if (lastErr || !parsedResult) {
+      throw lastErr || new Error('503 Empty result from Gemini');
     }
 
-    const cleanedJson = rawText
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/```$/i, '')
-      .trim();
-    const parsed = JSON.parse(cleanedJson);
-    res.json(parsed);
+    res.json(parsedResult);
   } catch (err: unknown) {
     console.error('Gemini assistant error:', err);
     const info = extractGeminiErrorInfo(err);
