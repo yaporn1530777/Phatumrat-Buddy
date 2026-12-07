@@ -736,14 +736,12 @@ service cloud.firestore {
     }
 
     match /announcements/{announcementId} {
-      allow get: if isSignedIn() && isValidId(announcementId) && (
+      allow get: if isValidId(announcementId) && (
         existing().status == 'published'
-        || canManageAnnouncements()
+        || (isSignedIn() && canManageAnnouncements())
       );
-      allow list: if isSignedIn() && (
-        resource.data.status == 'published'
-        || canManageAnnouncements()
-      );
+      allow list: if resource.data.status == 'published'
+        || (isSignedIn() && canManageAnnouncements());
       allow create: if canManageAnnouncements() && isValidId(announcementId)
         && isValidAnnouncement(incoming())
         && incoming().authorUid == request.auth.uid

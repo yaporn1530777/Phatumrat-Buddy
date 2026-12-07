@@ -12,6 +12,7 @@ import {
   collection,
   doc,
   getDoc,
+  limit,
   onSnapshot,
   query,
   setDoc,
@@ -547,7 +548,6 @@ export default function App() {
         setMobileUnits([]);
         setSavedChecklists([]);
         setOfficeRequests([]);
-        setPublishedAnnouncements([]);
       }
     });
 
@@ -615,21 +615,31 @@ export default function App() {
     listenUserCollection<SavedChecklistRecord>('checklists', setSavedChecklists);
     listenUserCollection<OfficeRequestRecord>('office_requests', setOfficeRequests);
 
-    const newsQuery = query(collection(db, 'announcements'), where('status', '==', 'published'));
-    const newsUnsub = onSnapshot(
-      newsQuery,
-      (snap) => {
-        const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as DistrictAnnouncementRecord));
-        setPublishedAnnouncements(sortAnnouncements(items));
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'announcements')
-    );
-    unsubs.push(newsUnsub);
-
     return () => {
       unsubs.forEach((u) => u());
     };
   }, [authReady, user, isAuthorized]);
+
+  // Publicly readable published announcements (visible to citizens both before and after sign-in)
+  useEffect(() => {
+    if (!authReady) return;
+    const newsQuery = query(
+      collection(db, 'announcements'),
+      where('status', '==', 'published'),
+      limit(50)
+    );
+    const newsUnsub = onSnapshot(
+      newsQuery,
+      (snap) => {
+        const items = snap.docs.map(
+          (d) => ({ id: d.id, ...d.data() } as DistrictAnnouncementRecord)
+        );
+        setPublishedAnnouncements(sortAnnouncements(items));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'announcements')
+    );
+    return () => newsUnsub();
+  }, [authReady]);
 
   // Detect real-time officer queue calls (status -> 'called' or re-called) and trigger sound/vibration alert
   useEffect(() => {
@@ -1062,7 +1072,6 @@ export default function App() {
     setAllStatusRequests([]);
     setAllFeedback([]);
     setAllAnnouncements([]);
-    setPublishedAnnouncements([]);
     setAllUsers([]);
     setSecurityTips([]);
     if (user) {
@@ -1219,6 +1228,7 @@ export default function App() {
         onToggleAccessibility={handleToggleAccessibility}
         lang={lang}
         onChangeLang={setLang}
+        announcements={publishedAnnouncements}
       />
     );
   }
@@ -1533,6 +1543,31 @@ export default function App() {
                 <span>0-4358-7170</span>
               </a>
             </section>
+
+            {/* Quick Latest / Pinned News Highlight Strip when published announcements exist */}
+            {publishedAnnouncements.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedNewsId(publishedAnnouncements[0].id);
+                  navigateTo('news');
+                }}
+                className="w-full text-left bg-amber-50/90 hover:bg-amber-100/80 border border-amber-300/90 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 transition-colors shadow-2xs cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-700 text-white text-[11px] font-semibold shrink-0">
+                    <Newspaper className="w-3 h-3" />
+                    <span>{lang === 'en' ? 'News' : 'ข่าวประชาสัมพันธ์'}</span>
+                  </span>
+                  <span className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                    {publishedAnnouncements[0].title}
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-blue-900 whitespace-nowrap shrink-0">
+                  {lang === 'en' ? 'Read →' : 'อ่านข่าว →'}
+                </span>
+              </button>
+            )}
 
             {/* Smartphone Home-Screen App Icon Grid */}
             <section
