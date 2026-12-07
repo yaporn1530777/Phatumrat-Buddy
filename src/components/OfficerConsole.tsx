@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import {
   ShieldCheck,
@@ -27,6 +27,7 @@ import {
   DisasterReportRecord,
   MobileUnitRecord,
   OfficeRequestRecord,
+  OfficerPermissionKey,
   PermitRecord,
   SecurityTipRecord,
   SmartQueueRecord,
@@ -35,7 +36,11 @@ import {
 } from '../types';
 import { formatIsoToDayFirst } from './ThaiDateField';
 import { OfficerDashboard } from './OfficerDashboard';
-import { UserPermissionsManager } from './UserPermissionsManager';
+import {
+  PERMISSION_DEFINITIONS,
+  UserPermissionsManager,
+  WORK_GROUP_DEFINITIONS,
+} from './UserPermissionsManager';
 
 interface OfficerConsoleProps {
   queues: SmartQueueRecord[];
@@ -50,6 +55,9 @@ interface OfficerConsoleProps {
   usersList: UserProfileRecord[];
   currentUserUid: string;
   currentUserEmail: string;
+  isSuperAdmin?: boolean;
+  currentUserProfile?: UserProfileRecord | null;
+  allowedPermissions?: OfficerPermissionKey[];
   onBackToHome: () => void;
   onOpenQueueCaller?: () => void;
 }
@@ -164,10 +172,39 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
   usersList,
   currentUserUid,
   currentUserEmail,
+  isSuperAdmin = false,
+  currentUserProfile = null,
+  allowedPermissions = [],
   onBackToHome,
   onOpenQueueCaller,
 }) => {
-  const [tab, setTab] = useState<AdminTab>('overview');
+  const permSet = useMemo(
+    () => new Set<OfficerPermissionKey>(allowedPermissions),
+    [allowedPermissions]
+  );
+  const canOverview = isSuperAdmin || permSet.has('dashboard_view');
+  const canQueues =
+    isSuperAdmin || permSet.has('queue_caller') || permSet.has('pre_verify');
+  const canCallQueue = isSuperAdmin || permSet.has('queue_caller');
+  const canPreVerify = isSuperAdmin || permSet.has('pre_verify');
+  const canCases = isSuperAdmin || permSet.has('case_management');
+  const canTips = isSuperAdmin || permSet.has('security_tips');
+  const canFeedback = isSuperAdmin || permSet.has('dashboard_view');
+  const canUsers = isSuperAdmin;
+
+  const [tab, setTab] = useState<AdminTab>(() =>
+    canOverview
+      ? 'overview'
+      : canQueues
+      ? 'queues'
+      : canCases
+      ? 'cases'
+      : canTips
+      ? 'tips'
+      : canFeedback
+      ? 'feedback'
+      : 'users'
+  );
   const [searchTerm, setSearchTerm] = useState('');
   const [queueFilter, setQueueFilter] = useState<'all' | SmartQueueRecord['status']>('all');
   const [caseFilter, setCaseFilter] = useState<CaseSourceFilter>('all');
@@ -258,6 +295,72 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
     const sum = feedbackList.reduce((acc, f) => acc + (Number(f.rating) || 0), 0);
     return (sum / feedbackList.length).toFixed(2);
   }, [feedbackList]);
+
+  const visibleTabs = useMemo(() => {
+    const items: Array<{
+      id: AdminTab;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+    }> = [];
+    if (canOverview) {
+      items.push({ id: 'overview', label: 'Dashboard', icon: LayoutDashboard });
+    }
+    if (canQueues) {
+      items.push({ id: 'queues', label: `คิว (${queues.length})`, icon: CalendarCheck });
+    }
+    if (canCases) {
+      items.push({ id: 'cases', label: `คำขอ 5 กลุ่มงาน (${totalCasesCount})`, icon: Layers });
+    }
+    if (canTips) {
+      items.push({ id: 'tips', label: `เบาะแส (${securityTips.length})`, icon: AlertCircle });
+    }
+    if (canFeedback) {
+      items.push({ id: 'feedback', label: `ผลประเมิน (${feedbackList.length})`, icon: Star });
+    }
+    if (canUsers) {
+      items.push({ id: 'users', label: `ผู้ใช้งาน (${usersList.length})`, icon: Users });
+    }
+    return items;
+  }, [
+    canOverview,
+    canQueues,
+    canCases,
+    canTips,
+    canFeedback,
+    canUsers,
+    queues.length,
+    totalCasesCount,
+    securityTips.length,
+    feedbackList.length,
+    usersList.length,
+  ]);
+
+  useEffect(() => {
+    if (visibleTabs.length === 0) return;
+    if (!visibleTabs.some((item) => item.id === tab)) {
+      setTab(visibleTabs[0].id);
+    }
+  }, [visibleTabs, tab]);
+
+  const officerRoleBadge = isSuperAdmin
+    ? 'ผู้ดูแลระบบหลัก (Super Admin)'
+    : currentUserProfile?.officerTier === 'lead'
+    ? 'เจ้าหน้าที่ดูแลหลัก'
+    : 'เจ้าหน้าที่ประจำงาน';
+
+  const assignedDivisionLabels = useMemo(() => {
+    const divs = currentUserProfile?.assignedDivisions || [];
+    return divs
+      .map((key) => WORK_GROUP_DEFINITIONS.find((g) => g.key === key)?.shortTitle || key)
+      .filter(Boolean);
+  }, [currentUserProfile]);
+
+  const grantedPermLabels = useMemo(() => {
+    if (isSuperAdmin) return ['ทุกสิทธิ์การจัดการระบบ'];
+    return allowedPermissions.map(
+      (key) => PERMISSION_DEFINITIONS.find((p) => p.key === key)?.label || key
+    );
+  }, [isSuperAdmin, allowedPermissions]);
 
   const counterStats = useMemo(() => {
     const grouped: Record<string, { count: number; sum: number }> = {};
@@ -421,11 +524,23 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span className="font-semibold text-blue-950">ผู้ดูแลระบบหลัก (Admin)</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums truncate max-w-[260px]" title={currentUserUid}>
-                UID: {currentUserUid}
-              </span>
+              <span className="font-semibold text-blue-950">{officerRoleBadge}</span>
+              {currentUserProfile?.officerPosition && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-medium text-slate-700">
+                    {currentUserProfile.officerPosition}
+                  </span>
+                </>
+              )}
+              {currentUserProfile?.displayName && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-medium text-slate-800 truncate max-w-[200px]">
+                    {currentUserProfile.displayName}
+                  </span>
+                </>
+              )}
               {currentUserEmail && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -437,6 +552,14 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
               <ShieldCheck className="w-6 h-6 text-blue-900 shrink-0" />
               <span>ระบบหลังบ้านอำเภอปทุมรัตต์ (Back-Office)</span>
             </h1>
+            {!isSuperAdmin && (
+              <p className="text-xs text-slate-600">
+                {assignedDivisionLabels.length > 0 && (
+                  <span>งานรับผิดชอบ: {assignedDivisionLabels.join(', ')} · </span>
+                )}
+                สิทธิ์ที่ได้รับ: {grantedPermLabels.join(', ')}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -450,7 +573,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
                 <span>เปิดระบบเรียกคิวแยก</span>
               </button>
             )}
-            {(tab === 'queues' || tab === 'cases') && (
+            {((tab === 'queues' && canQueues) || (tab === 'cases' && canCases)) && (
               <button
                 type="button"
                 onClick={tab === 'queues' ? handleExportQueuesCsv : handleExportCasesCsv}
@@ -474,89 +597,92 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
         {/* Summary KPI Strip (shown on management sub-tabs; Dashboard tab renders full analytics) */}
         {tab !== 'overview' && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <button
-              type="button"
-              onClick={() => setTab('queues')}
-              className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
-            >
-              <p className="text-xs text-slate-500">คิวรอ/กำลังดำเนินการ</p>
-              <p className="font-mono text-2xl font-bold text-blue-950 tabular-nums mt-1">
-                {pendingQueuesCount}
-                <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
-                  / {queues.length}
-                </span>
-              </p>
-            </button>
+            {canQueues && (
+              <button
+                type="button"
+                onClick={() => setTab('queues')}
+                className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
+              >
+                <p className="text-xs text-slate-500">คิวรอ/กำลังดำเนินการ</p>
+                <p className="font-mono text-2xl font-bold text-blue-950 tabular-nums mt-1">
+                  {pendingQueuesCount}
+                  <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
+                    / {queues.length}
+                  </span>
+                </p>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setTab('cases')}
-              className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
-            >
-              <p className="text-xs text-slate-500">คำขอ 5 กลุ่มงานค้างตรวจ</p>
-              <p className="font-mono text-2xl font-bold text-amber-700 tabular-nums mt-1">
-                {pendingCasesCount}
-                <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
-                  / {totalCasesCount}
-                </span>
-              </p>
-            </button>
+            {canCases && (
+              <button
+                type="button"
+                onClick={() => setTab('cases')}
+                className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
+              >
+                <p className="text-xs text-slate-500">คำขอ 5 กลุ่มงานค้างตรวจ</p>
+                <p className="font-mono text-2xl font-bold text-amber-700 tabular-nums mt-1">
+                  {pendingCasesCount}
+                  <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
+                    / {totalCasesCount}
+                  </span>
+                </p>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setTab('tips')}
-              className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
-            >
-              <p className="text-xs text-slate-500">เบาะแสความมั่นคง</p>
-              <p className="font-mono text-2xl font-bold text-red-700 tabular-nums mt-1">
-                {securityTips.filter((t) => t.status !== 'closed').length}
-                <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
-                  / {securityTips.length}
-                </span>
-              </p>
-            </button>
+            {canTips && (
+              <button
+                type="button"
+                onClick={() => setTab('tips')}
+                className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
+              >
+                <p className="text-xs text-slate-500">เบาะแสความมั่นคง</p>
+                <p className="font-mono text-2xl font-bold text-red-700 tabular-nums mt-1">
+                  {securityTips.filter((t) => t.status !== 'closed').length}
+                  <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
+                    / {securityTips.length}
+                  </span>
+                </p>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setTab('feedback')}
-              className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
-            >
-              <p className="text-xs text-slate-500">คะแนนพึงพอใจเฉลี่ย</p>
-              <p className="font-mono text-2xl font-bold text-emerald-700 tabular-nums mt-1">
-                {avgRating ?? '-'}
-                <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
-                  ({feedbackList.length} รีวิว)
-                </span>
-              </p>
-            </button>
+            {canFeedback && (
+              <button
+                type="button"
+                onClick={() => setTab('feedback')}
+                className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
+              >
+                <p className="text-xs text-slate-500">คะแนนพึงพอใจเฉลี่ย</p>
+                <p className="font-mono text-2xl font-bold text-emerald-700 tabular-nums mt-1">
+                  {avgRating ?? '-'}
+                  <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
+                    ({feedbackList.length} รีวิว)
+                  </span>
+                </p>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setTab('users')}
-              className="col-span-2 sm:col-span-1 text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
-            >
-              <p className="text-xs text-slate-500">บัญชีผู้ใช้งาน</p>
-              <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-1">
-                {usersList.length}
-                <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
-                  (เจ้าหน้าที่ {usersList.filter((u) => u.role === 'officer').length})
-                </span>
-              </p>
-            </button>
+            {canUsers && (
+              <button
+                type="button"
+                onClick={() => setTab('users')}
+                className="col-span-2 sm:col-span-1 text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
+              >
+                <p className="text-xs text-slate-500">บัญชีผู้ใช้งาน</p>
+                <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-1">
+                  {usersList.length}
+                  <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
+                    (เจ้าหน้าที่ {usersList.filter((u) => u.role === 'officer').length})
+                  </span>
+                </p>
+              </button>
+            )}
           </div>
         )}
 
         {/* Navigation Tabs + Global Search */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="เมนูระบบหลังบ้าน">
-            {[
-              { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
-              { id: 'queues', label: `คิว (${queues.length})`, icon: CalendarCheck },
-              { id: 'cases', label: `คำขอ 5 กลุ่มงาน (${totalCasesCount})`, icon: Layers },
-              { id: 'tips', label: `เบาะแส (${securityTips.length})`, icon: AlertCircle },
-              { id: 'feedback', label: `ผลประเมิน (${feedbackList.length})`, icon: Star },
-              { id: 'users', label: `ผู้ใช้งาน (${usersList.length})`, icon: Users },
-            ].map((t) => {
+            {visibleTabs.map((t) => {
               const Icon = t.icon;
               const active = tab === t.id;
               return (
@@ -565,7 +691,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setTab(t.id as AdminTab)}
+                  onClick={() => setTab(t.id)}
                   className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
                       ? 'bg-blue-900 text-white border-blue-900'
@@ -609,7 +735,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
       )}
 
       {/* TAB 1: Executive Dashboard */}
-      {tab === 'overview' && (
+      {tab === 'overview' && canOverview && (
         <OfficerDashboard
           queues={queues}
           permits={permits}
@@ -622,6 +748,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
           feedbackList={feedbackList}
           usersList={usersList}
           onNavigateTab={(nextTab, nextCaseFilter) => {
+            if (!visibleTabs.some((t) => t.id === nextTab)) return;
             if (nextCaseFilter) {
               setCaseFilter(nextCaseFilter);
             } else if (nextTab === 'cases') {
@@ -633,7 +760,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
       )}
 
       {/* TAB 2: Queues */}
-      {tab === 'queues' && (
+      {tab === 'queues' && canQueues && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
@@ -773,51 +900,109 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
                   </div>
 
                   <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={updatingId === q.id}
-                      onClick={() =>
-                        updateQueue(q, {
-                          status: 'called',
-                          counterNumber:
-                            counterDrafts[q.id] ||
-                            q.counterNumber ||
-                            defaultCounter,
-                        })
-                      }
-                      className="px-3 py-2 bg-blue-900 text-white text-xs font-medium rounded-lg hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
-                    >
-                      เรียกคิวเข้าเคาน์เตอร์
-                    </button>
-                    <button
-                      type="button"
-                      disabled={updatingId === q.id}
-                      onClick={() =>
-                        updateQueue(q, {
-                          status: 'completed',
-                          counterNumber:
-                            counterDrafts[q.id] ||
-                            q.counterNumber ||
-                            defaultCounter,
-                        })
-                      }
-                      className="px-3 py-2 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
-                    >
-                      ปิดงาน (ปลดล็อกประเมิน)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={updatingId === q.id}
-                      onClick={() =>
-                        updateQueue(q, {
-                          status: 'cancelled',
-                          officerNote: noteDrafts[q.id] || 'ยกเลิกโดยเจ้าหน้าที่',
-                        })
-                      }
-                      className="px-3 py-2 bg-white border border-red-200 text-red-700 text-xs font-medium rounded-lg hover:bg-red-50 disabled:opacity-50 whitespace-nowrap cursor-pointer"
-                    >
-                      ยกเลิกคิว
-                    </button>
+                    {canCallQueue && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={updatingId === q.id}
+                          onClick={() =>
+                            updateQueue(q, {
+                              status: 'called',
+                              counterNumber:
+                                counterDrafts[q.id] ||
+                                q.counterNumber ||
+                                defaultCounter,
+                            })
+                          }
+                          className="px-3 py-2 bg-blue-900 text-white text-xs font-medium rounded-lg hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                        >
+                          เรียกคิวเข้าเคาน์เตอร์
+                        </button>
+                        <button
+                          type="button"
+                          disabled={updatingId === q.id}
+                          onClick={() =>
+                            updateQueue(q, {
+                              status: 'completed',
+                              counterNumber:
+                                counterDrafts[q.id] ||
+                                q.counterNumber ||
+                                defaultCounter,
+                            })
+                          }
+                          className="px-3 py-2 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                        >
+                          ปิดงาน (ปลดล็อกประเมิน)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={updatingId === q.id}
+                          onClick={() =>
+                            updateQueue(q, {
+                              status: 'cancelled',
+                              officerNote: noteDrafts[q.id] || 'ยกเลิกโดยเจ้าหน้าที่',
+                            })
+                          }
+                          className="px-3 py-2 bg-white border border-red-200 text-red-700 text-xs font-medium rounded-lg hover:bg-red-50 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                        >
+                          ยกเลิกคิว
+                        </button>
+                      </>
+                    )}
+                    {canPreVerify && (q.docPreviewDataUrl || q.uploadedDocSummary) && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={updatingId === q.id}
+                          onClick={async () => {
+                            setUpdatingId(q.id);
+                            try {
+                              await updateDoc(doc(db, 'queues', q.id), {
+                                preVerifyStatus: 'approved',
+                                ...(noteDrafts[q.id]?.trim()
+                                  ? { officerNote: noteDrafts[q.id].trim().slice(0, 500) }
+                                  : {}),
+                                updatedAt: serverTimestamp(),
+                              });
+                              showSuccess(`ตรวจเอกสารคิว ${q.ticketNumber} ผ่านแล้ว`);
+                            } catch (err) {
+                              setErrorMessage('ไม่สามารถบันทึกผลตรวจเอกสารได้');
+                              handleFirestoreError(err, OperationType.UPDATE, `queues/${q.id}`);
+                            } finally {
+                              setUpdatingId(null);
+                            }
+                          }}
+                          className="px-3 py-2 bg-emerald-700 text-white text-xs font-medium rounded-lg hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                        >
+                          ตรวจเอกสารผ่าน
+                        </button>
+                        <button
+                          type="button"
+                          disabled={updatingId === q.id}
+                          onClick={async () => {
+                            setUpdatingId(q.id);
+                            try {
+                              await updateDoc(doc(db, 'queues', q.id), {
+                                preVerifyStatus: 'needs_fix',
+                                officerNote: (
+                                  noteDrafts[q.id]?.trim() || 'กรุณาตรวจสอบหรืออัปโหลดเอกสารเพิ่มเติม'
+                                ).slice(0, 500),
+                                updatedAt: serverTimestamp(),
+                              });
+                              showSuccess(`แจ้งแก้ไขเอกสารคิว ${q.ticketNumber} แล้ว`);
+                            } catch (err) {
+                              setErrorMessage('ไม่สามารถบันทึกผลตรวจเอกสารได้');
+                              handleFirestoreError(err, OperationType.UPDATE, `queues/${q.id}`);
+                            } finally {
+                              setUpdatingId(null);
+                            }
+                          }}
+                          className="px-3 py-2 bg-amber-50 border border-amber-300 text-amber-900 text-xs font-medium rounded-lg hover:bg-amber-100 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                        >
+                          แจ้งแก้ไขเอกสาร
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
                 );
@@ -828,7 +1013,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
       )}
 
       {/* TAB 3: All 5 Divisions & Citizen Requests */}
-      {tab === 'cases' && (
+      {tab === 'cases' && canCases && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
@@ -1184,7 +1369,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
       )}
 
       {/* TAB 4: Security Tips */}
-      {tab === 'tips' && (
+      {tab === 'tips' && canTips && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
@@ -1272,7 +1457,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
       )}
 
       {/* TAB 5: Counter Satisfaction Feedback */}
-      {tab === 'feedback' && (
+      {tab === 'feedback' && canFeedback && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div>
@@ -1331,7 +1516,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
       )}
 
       {/* TAB 6: User Directory, Duty Roster & Role Permissions */}
-      {tab === 'users' && (
+      {tab === 'users' && canUsers && (
         <UserPermissionsManager
           usersList={usersList}
           searchQuery={searchTerm}

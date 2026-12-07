@@ -73,6 +73,7 @@ import {
   DisasterReportRecord,
   MobileUnitRecord,
   OfficeRequestRecord,
+  OfficerPermissionKey,
   PermitRecord,
   SavedChecklistRecord,
   SecurityTipRecord,
@@ -109,6 +110,21 @@ type AppView =
   | 'reminders'
   | 'officer'
   | 'queue_caller';
+
+const ALL_OFFICER_PERMISSIONS: OfficerPermissionKey[] = [
+  'queue_caller',
+  'pre_verify',
+  'case_management',
+  'security_tips',
+  'dashboard_view',
+];
+
+const LEGACY_OFFICER_DEFAULT_PERMISSIONS: OfficerPermissionKey[] = [
+  'queue_caller',
+  'pre_verify',
+  'case_management',
+  'dashboard_view',
+];
 
 function sortByCreatedDesc<T extends { createdAt?: { toMillis?: () => number } }>(items: T[]): T[] {
   return [...items].sort((a, b) => {
@@ -159,6 +175,7 @@ export default function App() {
   const [allFeedback, setAllFeedback] = useState<CounterFeedbackRecord[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfileRecord[]>([]);
   const [securityTips, setSecurityTips] = useState<SecurityTipRecord[]>([]);
+  const [currentUserProfile, setCurrentUserProfile] = useState<UserProfileRecord | null>(null);
 
   // Real-time queue call sound & vibration alerts
   const [queueSoundEnabled, setQueueSoundEnabled] = useState<boolean>(() => {
@@ -197,17 +214,39 @@ export default function App() {
   );
 
   const isAuthorized = isAuthorizedFirebaseUser(user);
-  const isAdmin = isBootstrappedAdminUser(user);
+  const isSuperAdmin = isBootstrappedAdminUser(user);
+  const isOfficerAccount = isSuperAdmin || currentUserProfile?.role === 'officer';
+  const effectiveOfficerPermissions: OfficerPermissionKey[] = isSuperAdmin
+    ? ALL_OFFICER_PERMISSIONS
+    : currentUserProfile?.role === 'officer'
+    ? Array.isArray(currentUserProfile.officerPermissions)
+      ? currentUserProfile.officerPermissions
+      : LEGACY_OFFICER_DEFAULT_PERMISSIONS
+    : [];
 
-  // Strictly restrict Back-Office and Queue Caller views to verified Administrator only
+  const canAccessQueueCaller =
+    isSuperAdmin || (isOfficerAccount && effectiveOfficerPermissions.includes('queue_caller'));
+  const canAccessBackOffice =
+    isSuperAdmin || (isOfficerAccount && effectiveOfficerPermissions.length > 0);
+
+  // Strictly restrict Back-Office and Queue Caller views to Super Admin or authorized Officers
   useEffect(() => {
-    if (!isAdmin) {
-      if (view === 'officer' || view === 'queue_caller') {
-        setView('overview');
-      }
+    if (!canAccessBackOffice && view === 'officer') {
+      setView('overview');
+    }
+    if (!canAccessQueueCaller && view === 'queue_caller') {
+      setView('overview');
+    }
+    if (!canAccessBackOffice || !canAccessQueueCaller) {
       setNavHistory((prev) =>
-        prev.filter((item) => item.view !== 'officer' && item.view !== 'queue_caller')
+        prev.filter((item) => {
+          if (item.view === 'officer' && !canAccessBackOffice) return false;
+          if (item.view === 'queue_caller' && !canAccessQueueCaller) return false;
+          return true;
+        })
       );
+    }
+    if (!canAccessBackOffice && !canAccessQueueCaller) {
       setAllQueues([]);
       setAllPermits([]);
       setAllDamrong([]);
@@ -219,7 +258,7 @@ export default function App() {
       setAllUsers([]);
       setSecurityTips([]);
     }
-  }, [isAdmin, view]);
+  }, [canAccessBackOffice, canAccessQueueCaller, view]);
 
   // Sync Accessibility class & language on <html>
   useEffect(() => {
@@ -432,6 +471,7 @@ export default function App() {
         }
       } else {
         setRegisteredDisplayName(null);
+        setCurrentUserProfile(null);
         setQueues([]);
         setPermits([]);
         setDamrongCases([]);
@@ -444,6 +484,36 @@ export default function App() {
 
     return () => unsub();
   }, []);
+
+  // Real-time listener on current user's profile so role & permission assignments take effect immediately
+  useEffect(() => {
+    if (!authReady || !user || !isAuthorized) {
+      setCurrentUserProfile(null);
+      return;
+    }
+
+    const userRef = doc(db, 'users', user.uid);
+    const unsub = onSnapshot(
+      userRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = { ...(snap.data() as UserProfileRecord), uid: snap.id };
+          setCurrentUserProfile(data);
+          if (data.displayName) {
+            setRegisteredDisplayName(data.displayName);
+          }
+          if (typeof data.accessibilityMode === 'boolean') {
+            setAccessibilityMode(data.accessibilityMode);
+          }
+        } else {
+          setCurrentUserProfile(null);
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `users/${user.uid}`)
+    );
+
+    return () => unsub();
+  }, [authReady, user, isAuthorized]);
 
   // Attach user-scoped real-time Firestore listeners once authenticated
   useEffect(() => {
@@ -584,10 +654,25 @@ export default function App() {
     };
   }, [calledAlertQueue]);
 
-  // Attach admin-scoped listeners when user is verified bootstrapped admin and viewing officer or queue_caller
+  // Attach officer/admin-scoped listeners according to granted permissions
   useEffect(() => {
-    if (!authReady || !isAdmin || (view !== 'officer' && view !== 'queue_caller')) return;
+    if (!authReady || (!canAccessBackOffice && !canAccessQueueCaller)) return;
+    if (view !== 'officer' && view !== 'queue_caller') return;
+
     const unsubs: Array<() => void> = [];
+    const permSet = new Set<OfficerPermissionKey>(effectiveOfficerPermissions);
+
+    const canReadQueues =
+      isSuperAdmin ||
+      permSet.has('queue_caller') ||
+      permSet.has('pre_verify') ||
+      permSet.has('dashboard_view') ||
+      permSet.has('case_management');
+    const canReadCases =
+      isSuperAdmin || permSet.has('case_management') || permSet.has('dashboard_view');
+    const canReadFeedback = isSuperAdmin || permSet.has('dashboard_view');
+    const canReadTips = isSuperAdmin || permSet.has('security_tips');
+    const canReadUsers = isSuperAdmin;
 
     const listenAdmin = <T extends { id: string }>(
       colName: string,
@@ -604,48 +689,82 @@ export default function App() {
       unsubs.push(u);
     };
 
-    listenAdmin<SmartQueueRecord>('queues', setAllQueues);
+    if (canReadQueues) {
+      listenAdmin<SmartQueueRecord>('queues', setAllQueues);
+    } else {
+      setAllQueues([]);
+    }
 
-    if (view === 'officer') {
-      listenAdmin<PermitRecord>('permits', setAllPermits);
-      listenAdmin<DamrongdhamaRecord>('damrongdhama', setAllDamrong);
-      listenAdmin<DisasterReportRecord>('disasters', setAllDisasters);
-      listenAdmin<MobileUnitRecord>('mobile_units', setAllMobileUnits);
-      listenAdmin<OfficeRequestRecord>('office_requests', setAllOfficeRequests);
-      listenAdmin<StatusRequestRecord>('status_requests', setAllStatusRequests);
-      listenAdmin<CounterFeedbackRecord>('feedback', setAllFeedback);
-      listenAdmin<SecurityTipRecord>('security_tips', setSecurityTips);
+    if (view === 'officer' && canAccessBackOffice) {
+      if (canReadCases) {
+        listenAdmin<PermitRecord>('permits', setAllPermits);
+        listenAdmin<DamrongdhamaRecord>('damrongdhama', setAllDamrong);
+        listenAdmin<DisasterReportRecord>('disasters', setAllDisasters);
+        listenAdmin<MobileUnitRecord>('mobile_units', setAllMobileUnits);
+        listenAdmin<OfficeRequestRecord>('office_requests', setAllOfficeRequests);
+        listenAdmin<StatusRequestRecord>('status_requests', setAllStatusRequests);
+      } else {
+        setAllPermits([]);
+        setAllDamrong([]);
+        setAllDisasters([]);
+        setAllMobileUnits([]);
+        setAllOfficeRequests([]);
+        setAllStatusRequests([]);
+      }
 
-      const usersUnsub = onSnapshot(
-        collection(db, 'users'),
-        async (snap) => {
-          const baseItems = snap.docs.map(
-            (d) => ({ ...(d.data() as UserProfileRecord), uid: d.id })
-          );
-          const enriched = await Promise.all(
-            baseItems.map(async (u) => {
-              try {
-                const contactSnap = await getDoc(doc(db, 'users', u.uid, 'private', 'contact'));
-                const phone = contactSnap.exists()
-                  ? (contactSnap.data()?.phone as string | undefined)
-                  : undefined;
-                return phone ? { ...u, phone } : u;
-              } catch {
-                return u;
-              }
-            })
-          );
-          setAllUsers(sortByCreatedDesc(enriched));
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'users')
-      );
-      unsubs.push(usersUnsub);
+      if (canReadFeedback) {
+        listenAdmin<CounterFeedbackRecord>('feedback', setAllFeedback);
+      } else {
+        setAllFeedback([]);
+      }
+
+      if (canReadTips) {
+        listenAdmin<SecurityTipRecord>('security_tips', setSecurityTips);
+      } else {
+        setSecurityTips([]);
+      }
+
+      if (canReadUsers) {
+        const usersUnsub = onSnapshot(
+          collection(db, 'users'),
+          async (snap) => {
+            const baseItems = snap.docs.map(
+              (d) => ({ ...(d.data() as UserProfileRecord), uid: d.id })
+            );
+            const enriched = await Promise.all(
+              baseItems.map(async (u) => {
+                try {
+                  const contactSnap = await getDoc(doc(db, 'users', u.uid, 'private', 'contact'));
+                  const phone = contactSnap.exists()
+                    ? (contactSnap.data()?.phone as string | undefined)
+                    : undefined;
+                  return phone ? { ...u, phone } : u;
+                } catch {
+                  return u;
+                }
+              })
+            );
+            setAllUsers(sortByCreatedDesc(enriched));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+        );
+        unsubs.push(usersUnsub);
+      } else {
+        setAllUsers([]);
+      }
     }
 
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, isAdmin, view]);
+  }, [
+    authReady,
+    isSuperAdmin,
+    canAccessBackOffice,
+    canAccessQueueCaller,
+    view,
+    currentUserProfile,
+  ]);
 
   const mapFirebaseAuthError = (err: unknown, context: 'login' | 'register' | 'google'): string => {
     const code =
@@ -784,7 +903,10 @@ export default function App() {
 
   const navigateTo = useCallback(
     (nextView: AppView, nextDivision?: DivisionId) => {
-      if ((nextView === 'officer' || nextView === 'queue_caller') && !isAdmin) {
+      if (nextView === 'officer' && !canAccessBackOffice) {
+        return;
+      }
+      if (nextView === 'queue_caller' && !canAccessQueueCaller) {
         return;
       }
       const targetDiv = nextDivision ?? activeDivision;
@@ -804,7 +926,7 @@ export default function App() {
       setView(nextView);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [view, activeDivision, isAdmin]
+    [view, activeDivision, canAccessBackOffice, canAccessQueueCaller]
   );
 
   const handleGoBack = useCallback(() => {
@@ -814,7 +936,11 @@ export default function App() {
         return [];
       }
       const previous = prev[prev.length - 1];
-      if ((previous.view === 'officer' || previous.view === 'queue_caller') && !isAdmin) {
+      if (previous.view === 'officer' && !canAccessBackOffice) {
+        setView('overview');
+        return [];
+      }
+      if (previous.view === 'queue_caller' && !canAccessQueueCaller) {
         setView('overview');
         return [];
       }
@@ -823,12 +949,13 @@ export default function App() {
       return prev.slice(0, -1);
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [isAdmin]);
+  }, [canAccessBackOffice, canAccessQueueCaller]);
 
   const handleSignOut = async () => {
     lastUidRef.current = null;
     pendingRegistrationRef.current = null;
     setRegisteredDisplayName(null);
+    setCurrentUserProfile(null);
     setPdpaAccepted(false);
     setReviewingPdpa(false);
     setNavHistory([]);
@@ -1161,33 +1288,33 @@ export default function App() {
               <span>{accessibilityMode ? t.a11yShortOn : t.a11yShortOff}</span>
             </button>
 
-            {isAdmin && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => navigateTo(view === 'queue_caller' ? 'overview' : 'queue_caller')}
-                  className={`inline-flex items-center gap-1 min-h-[42px] px-3 py-1.5 rounded-xl border font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
-                    view === 'queue_caller'
-                      ? 'bg-emerald-700 text-white border-emerald-700 hover:bg-emerald-800'
-                      : 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
-                  }`}
-                >
-                  <Megaphone className="w-3.5 h-3.5" />
-                  <span>{view === 'queue_caller' ? t.nav.backToHome : t.nav.queueCaller}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigateTo(view === 'officer' ? 'overview' : 'officer')}
-                  className={`inline-flex items-center gap-1 min-h-[42px] px-3 py-1.5 rounded-xl border font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
-                    view === 'officer'
-                      ? 'bg-rose-700 text-white border-rose-700 hover:bg-rose-800'
-                      : 'bg-gradient-to-r from-blue-950 to-blue-900 text-white border-blue-950 hover:opacity-95'
-                  }`}
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>{view === 'officer' ? t.nav.backToHome : t.nav.backOffice}</span>
-                </button>
-              </>
+            {canAccessQueueCaller && (
+              <button
+                type="button"
+                onClick={() => navigateTo(view === 'queue_caller' ? 'overview' : 'queue_caller')}
+                className={`inline-flex items-center gap-1 min-h-[42px] px-3 py-1.5 rounded-xl border font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
+                  view === 'queue_caller'
+                    ? 'bg-emerald-700 text-white border-emerald-700 hover:bg-emerald-800'
+                    : 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+                }`}
+              >
+                <Megaphone className="w-3.5 h-3.5" />
+                <span>{view === 'queue_caller' ? t.nav.backToHome : t.nav.queueCaller}</span>
+              </button>
+            )}
+            {canAccessBackOffice && (
+              <button
+                type="button"
+                onClick={() => navigateTo(view === 'officer' ? 'overview' : 'officer')}
+                className={`inline-flex items-center gap-1 min-h-[42px] px-3 py-1.5 rounded-xl border font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
+                  view === 'officer'
+                    ? 'bg-rose-700 text-white border-rose-700 hover:bg-rose-800'
+                    : 'bg-gradient-to-r from-blue-950 to-blue-900 text-white border-blue-950 hover:opacity-95'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>{view === 'officer' ? t.nav.backToHome : t.nav.backOffice}</span>
+              </button>
             )}
           </div>
         </div>
@@ -1410,7 +1537,7 @@ export default function App() {
                     bgClass: 'bg-gradient-to-br from-orange-500 to-rose-600 text-white border border-orange-600/80 shadow-sm shadow-orange-900/20',
                     onClick: () => navigateTo('reminders'),
                   },
-                  ...(isAdmin
+                  ...(canAccessQueueCaller
                     ? [
                         {
                           id: 'app-queue-caller',
@@ -1419,6 +1546,10 @@ export default function App() {
                           bgClass: 'bg-gradient-to-br from-emerald-600 to-teal-700 text-white border border-emerald-700 shadow-sm shadow-emerald-900/20',
                           onClick: () => navigateTo('queue_caller'),
                         },
+                      ]
+                    : []),
+                  ...(canAccessBackOffice
+                    ? [
                         {
                           id: 'app-backoffice',
                           label: t.home.apps.backoffice,
@@ -1553,7 +1684,7 @@ export default function App() {
           />
         )}
 
-        {view === 'officer' && isAdmin && user && (
+        {view === 'officer' && canAccessBackOffice && user && (
           <OfficerConsole
             queues={allQueues}
             permits={allPermits}
@@ -1567,14 +1698,20 @@ export default function App() {
             usersList={allUsers}
             currentUserUid={user.uid}
             currentUserEmail={user.email || ''}
+            isSuperAdmin={isSuperAdmin}
+            currentUserProfile={currentUserProfile}
+            allowedPermissions={effectiveOfficerPermissions}
             onBackToHome={() => setView('overview')}
-            onOpenQueueCaller={() => navigateTo('queue_caller')}
+            onOpenQueueCaller={canAccessQueueCaller ? () => navigateTo('queue_caller') : undefined}
           />
         )}
 
-        {view === 'queue_caller' && isAdmin && user && (
+        {view === 'queue_caller' && canAccessQueueCaller && user && (
           <QueueCallerConsole
             queues={allQueues}
+            isSuperAdmin={isSuperAdmin}
+            currentUserProfile={currentUserProfile}
+            canOpenBackOffice={canAccessBackOffice}
             onBackToHome={() => setView('overview')}
             onOpenBackOffice={() => navigateTo('officer')}
           />

@@ -45,6 +45,18 @@ service cloud.firestore {
       return isBootstrappedAdmin() || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
+    function hasAnyOfficerPerm(perms) {
+      return isAdmin() || (
+        isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'officer'
+        && (
+          !get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['officerPermissions'])
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.officerPermissions.hasAny(perms)
+        )
+      );
+    }
+
     // Admins Registry (read own status only)
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
@@ -163,8 +175,14 @@ service cloud.firestore {
     }
 
     match /queues/{queueId} {
-      allow get: if isSignedIn() && isValidId(queueId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow get: if isSignedIn() && isValidId(queueId) && (
+        existing().userId == request.auth.uid
+        || hasAnyOfficerPerm(['queue_caller', 'pre_verify', 'dashboard_view', 'case_management'])
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || hasAnyOfficerPerm(['queue_caller', 'pre_verify', 'dashboard_view', 'case_management'])
+      );
       allow create: if isSignedIn() && isValidId(queueId)
         && isValidSmartQueue(incoming())
         && incoming().userId == request.auth.uid
@@ -179,7 +197,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin() ||
+          hasAnyOfficerPerm(['queue_caller', 'pre_verify']) ||
           (
             existing().userId == request.auth.uid && (
               (existing().status in ['waiting', 'pre_checked']
@@ -211,7 +229,7 @@ service cloud.firestore {
 
     match /queue_counters/{counterKey} {
       allow get: if isSignedIn() && isValidId(counterKey);
-      allow list: if isBootstrappedAdmin();
+      allow list: if hasAnyOfficerPerm(['queue_caller', 'pre_verify', 'dashboard_view']);
       allow create: if isSignedIn() && isValidId(counterKey)
         && isValidQueueCounter(incoming())
         && incoming().lastSeq == 1
@@ -223,7 +241,7 @@ service cloud.firestore {
         && incoming().date == existing().date
         && incoming().updatedAt == request.time
         && (
-          isAdmin() ||
+          hasAnyOfficerPerm(['queue_caller', 'pre_verify']) ||
           (
             incoming().lastSeq == existing().lastSeq + 1
             && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeq', 'updatedAt'])
@@ -249,8 +267,14 @@ service cloud.firestore {
     }
 
     match /permits/{permitId} {
-      allow get: if isSignedIn() && isValidId(permitId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow get: if isSignedIn() && isValidId(permitId) && (
+        existing().userId == request.auth.uid
+        || hasAnyOfficerPerm(['case_management', 'dashboard_view'])
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || hasAnyOfficerPerm(['case_management', 'dashboard_view'])
+      );
       allow create: if isSignedIn() && isValidId(permitId)
         && isValidPermit(incoming())
         && incoming().userId == request.auth.uid
@@ -263,7 +287,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin() ||
+          hasAnyOfficerPerm(['case_management']) ||
           (
             existing().userId == request.auth.uid
             && existing().status == 'submitted'
@@ -295,8 +319,14 @@ service cloud.firestore {
     }
 
     match /damrongdhama/{caseId} {
-      allow get: if isSignedIn() && isValidId(caseId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow get: if isSignedIn() && isValidId(caseId) && (
+        existing().userId == request.auth.uid
+        || hasAnyOfficerPerm(['case_management', 'dashboard_view'])
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || hasAnyOfficerPerm(['case_management', 'dashboard_view'])
+      );
       allow create: if isSignedIn() && isValidId(caseId)
         && isValidDamrongdhama(incoming())
         && incoming().userId == request.auth.uid
@@ -308,7 +338,7 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isAdmin();
+        && hasAnyOfficerPerm(['case_management']);
       allow delete: if false;
     }
 
@@ -333,8 +363,14 @@ service cloud.firestore {
     }
 
     match /disasters/{reportId} {
-      allow get: if isSignedIn() && isValidId(reportId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow get: if isSignedIn() && isValidId(reportId) && (
+        existing().userId == request.auth.uid
+        || hasAnyOfficerPerm(['case_management', 'dashboard_view'])
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || hasAnyOfficerPerm(['case_management', 'dashboard_view'])
+      );
       allow create: if isSignedIn() && isValidId(reportId)
         && isValidDisasterReport(incoming())
         && incoming().userId == request.auth.uid
@@ -346,7 +382,7 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isAdmin();
+        && hasAnyOfficerPerm(['case_management']);
       allow delete: if false;
     }
 
@@ -366,14 +402,14 @@ service cloud.firestore {
     }
 
     match /security_tips/{tipId} {
-      allow get: if isAdmin() && isValidId(tipId);
-      allow list: if isBootstrappedAdmin();
+      allow get: if hasAnyOfficerPerm(['security_tips']) && isValidId(tipId);
+      allow list: if hasAnyOfficerPerm(['security_tips']);
       allow create: if isSignedIn() && isValidId(tipId)
         && isValidSecurityTip(incoming())
         && incoming().status == 'received'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(tipId)
+      allow update: if hasAnyOfficerPerm(['security_tips']) && isValidId(tipId)
         && isValidSecurityTip(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -398,8 +434,14 @@ service cloud.firestore {
     }
 
     match /status_requests/{requestId} {
-      allow get: if isSignedIn() && isValidId(requestId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        existing().userId == request.auth.uid
+        || hasAnyOfficerPerm(['case_management', 'dashboard_view'])
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || hasAnyOfficerPerm(['case_management', 'dashboard_view'])
+      );
       allow create: if isSignedIn() && isValidId(requestId)
         && isValidStatusRequest(incoming())
         && incoming().userId == request.auth.uid
@@ -411,7 +453,7 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isAdmin();
+        && hasAnyOfficerPerm(['case_management']);
       allow delete: if false;
     }
 
@@ -461,8 +503,14 @@ service cloud.firestore {
     }
 
     match /feedback/{feedbackId} {
-      allow get: if isSignedIn() && isValidId(feedbackId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow get: if isSignedIn() && isValidId(feedbackId) && (
+        existing().userId == request.auth.uid
+        || hasAnyOfficerPerm(['dashboard_view'])
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || hasAnyOfficerPerm(['dashboard_view'])
+      );
       allow create: if isSignedIn() && isValidId(feedbackId)
         && isValidFeedback(incoming())
         && incoming().userId == request.auth.uid
@@ -516,8 +564,14 @@ service cloud.firestore {
     }
 
     match /mobile_units/{requestId} {
-      allow get: if isSignedIn() && isValidId(requestId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        existing().userId == request.auth.uid
+        || hasAnyOfficerPerm(['case_management', 'dashboard_view'])
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || hasAnyOfficerPerm(['case_management', 'dashboard_view'])
+      );
       allow create: if isSignedIn() && isValidId(requestId)
         && isValidMobileUnit(incoming())
         && incoming().userId == request.auth.uid
@@ -529,7 +583,7 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isAdmin();
+        && hasAnyOfficerPerm(['case_management']);
       allow delete: if false;
     }
 
@@ -583,8 +637,14 @@ service cloud.firestore {
     }
 
     match /office_requests/{requestId} {
-      allow get: if isSignedIn() && isValidId(requestId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        existing().userId == request.auth.uid
+        || hasAnyOfficerPerm(['case_management', 'dashboard_view'])
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || hasAnyOfficerPerm(['case_management', 'dashboard_view'])
+      );
       allow create: if isSignedIn() && isValidId(requestId)
         && isValidOfficeRequest(incoming())
         && incoming().userId == request.auth.uid
@@ -597,7 +657,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin() ||
+          hasAnyOfficerPerm(['case_management']) ||
           (
             existing().userId == request.auth.uid
             && existing().status == 'submitted'

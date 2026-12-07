@@ -17,12 +17,15 @@ import {
 } from 'lucide-react';
 import { getBranchDisplayName } from '../data/amphoeCatalog';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { SmartQueueRecord } from '../types';
+import { SmartQueueRecord, UserProfileRecord } from '../types';
 import { triggerQueueCallAlert, unlockQueueAudio } from '../utils/queueAlert';
 import { formatIsoToDayFirst } from './ThaiDateField';
 
 interface QueueCallerConsoleProps {
   queues: SmartQueueRecord[];
+  isSuperAdmin?: boolean;
+  currentUserProfile?: UserProfileRecord | null;
+  canOpenBackOffice?: boolean;
   onBackToHome: () => void;
   onOpenBackOffice: () => void;
 }
@@ -103,6 +106,9 @@ function sortQueuesChronological(a: SmartQueueRecord, b: SmartQueueRecord): numb
 
 export const QueueCallerConsole: React.FC<QueueCallerConsoleProps> = ({
   queues,
+  isSuperAdmin = false,
+  currentUserProfile = null,
+  canOpenBackOffice = true,
   onBackToHome,
   onOpenBackOffice,
 }) => {
@@ -288,7 +294,19 @@ export const QueueCallerConsole: React.FC<QueueCallerConsoleProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="space-y-0.5">
             <p className="text-xs font-semibold text-blue-950">
-              ผู้ดูแลระบบหลัก (Admin Only) · เฉพาะผู้ดูแลระบบเท่านั้น
+              {isSuperAdmin
+                ? 'ผู้ดูแลระบบหลัก (Super Admin) · เฉพาะเจ้าหน้าที่ผู้มีสิทธิ์เรียกคิว'
+                : `${
+                    currentUserProfile?.officerTier === 'lead'
+                      ? 'เจ้าหน้าที่ดูแลหลัก'
+                      : 'เจ้าหน้าที่ประจำงาน'
+                  }${
+                    currentUserProfile?.officerPosition
+                      ? ` · ${currentUserProfile.officerPosition}`
+                      : ''
+                  }${
+                    currentUserProfile?.displayName ? ` · ${currentUserProfile.displayName}` : ''
+                  }`}
             </p>
             <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-950 flex items-center gap-2">
               <Megaphone className="w-6 h-6 text-blue-900 shrink-0" />
@@ -316,14 +334,16 @@ export const QueueCallerConsole: React.FC<QueueCallerConsoleProps> = ({
               <span>{soundOn ? 'เสียงประกาศเคาน์เตอร์: เปิด' : 'เสียงประกาศ: ปิด'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onOpenBackOffice}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-            >
-              <LayoutDashboard className="w-4 h-4 text-blue-900" />
-              <span>ระบบหลังบ้าน / Dashboard</span>
-            </button>
+            {canOpenBackOffice && (
+              <button
+                type="button"
+                onClick={onOpenBackOffice}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              >
+                <LayoutDashboard className="w-4 h-4 text-blue-900" />
+                <span>ระบบหลังบ้าน / Dashboard</span>
+              </button>
+            )}
 
             <button
               type="button"
