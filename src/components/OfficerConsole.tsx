@@ -13,13 +13,9 @@ import {
   Download,
   ArrowLeft,
   MapPin,
-  UserCheck,
-  UserCog,
   Megaphone,
 } from 'lucide-react';
 import {
-  BOOTSTRAPPED_ADMIN_EMAIL,
-  BOOTSTRAPPED_ADMIN_UIDS,
   db,
   handleFirestoreError,
   OperationType,
@@ -39,6 +35,7 @@ import {
 } from '../types';
 import { formatIsoToDayFirst } from './ThaiDateField';
 import { OfficerDashboard } from './OfficerDashboard';
+import { UserPermissionsManager } from './UserPermissionsManager';
 
 interface OfficerConsoleProps {
   queues: SmartQueueRecord[];
@@ -233,29 +230,6 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
     }
   };
 
-  const handleToggleUserRole = async (targetUser: UserProfileRecord) => {
-    const isTargetBootAdmin =
-      BOOTSTRAPPED_ADMIN_UIDS.includes(targetUser.uid as (typeof BOOTSTRAPPED_ADMIN_UIDS)[number]);
-    if (isTargetBootAdmin) return;
-
-    const nextRole = targetUser.role === 'officer' ? 'citizen' : 'officer';
-    setUpdatingId(targetUser.uid);
-    try {
-      await updateDoc(doc(db, 'users', targetUser.uid), {
-        role: nextRole,
-        updatedAt: serverTimestamp(),
-      });
-      showSuccess(
-        `ปรับสิทธิ์บัญชี ${targetUser.displayName} เป็น "${nextRole === 'officer' ? 'เจ้าหน้าที่' : 'ประชาชน'}" เรียบร้อยแล้ว`
-      );
-    } catch (err) {
-      setErrorMessage('ไม่สามารถเปลี่ยนสิทธิ์ผู้ใช้งานได้');
-      handleFirestoreError(err, OperationType.UPDATE, `users/${targetUser.uid}`);
-    } finally {
-      setUpdatingId(null);
-    }
-  };
-
   const pendingQueuesCount = useMemo(
     () => queues.filter((q) => ['waiting', 'pre_checked', 'called', 'serving'].includes(q.status)).length,
     [queues]
@@ -324,16 +298,6 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
         .includes(normalizedQuery);
     });
   }, [securityTips, tipFilter, normalizedQuery]);
-
-  const filteredUsers = useMemo(() => {
-    return usersList.filter((u) => {
-      if (!normalizedQuery) return true;
-      return [u.displayName, u.phone || '', u.uid, u.role]
-        .join(' ')
-        .toLowerCase()
-        .includes(normalizedQuery);
-    });
-  }, [usersList, normalizedQuery]);
 
   const filteredPermits = useMemo(
     () =>
@@ -622,7 +586,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="ค้นหาชื่อ, เลขคิว, หัวข้อ, UID..."
+                placeholder="ค้นหาชื่อ, ตำแหน่ง, กลุ่มงาน, เลขคิว, หัวข้อ..."
                 className="w-full min-h-[40px] pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-900"
               />
             </div>
@@ -1366,90 +1330,19 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
         </div>
       )}
 
-      {/* TAB 6: User Directory & Role Management */}
+      {/* TAB 6: User Directory, Duty Roster & Role Permissions */}
       {tab === 'users' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
-          <div className="border-b border-slate-100 pb-3">
-            <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-              <UserCog className="w-5 h-5 text-blue-900" />
-              <span>จัดการผู้ใช้งานและกำหนดสิทธิ์ในระบบหลังบ้าน</span>
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              ผู้ดูแลระบบหลัก (Bootstrapped Admin) สามารถตรวจสอบบัญชีผู้ใช้งานและปรับบทบาทระหว่างประชาชน/เจ้าหน้าที่ได้
-            </p>
-          </div>
-
-          {filteredUsers.length === 0 ? (
-            <p className="text-sm text-slate-500 py-10 text-center">ไม่พบบัญชีผู้ใช้งาน</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2.5 pr-4 font-medium">ชื่อผู้ใช้งาน</th>
-                    <th className="py-2.5 px-3 font-medium">Firebase UID</th>
-                    <th className="py-2.5 px-3 font-medium">บทบาท</th>
-                    <th className="py-2.5 px-3 font-medium">โหมดผู้สูงอายุ</th>
-                    <th className="py-2.5 pl-3 text-right font-medium">จัดการสิทธิ์</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredUsers.map((u) => {
-                    const isBootAdmin =
-                      BOOTSTRAPPED_ADMIN_UIDS.includes(
-                        u.uid as (typeof BOOTSTRAPPED_ADMIN_UIDS)[number]
-                      ) || (u.uid === currentUserUid && currentUserEmail === BOOTSTRAPPED_ADMIN_EMAIL);
-
-                    return (
-                      <tr key={u.uid} className="hover:bg-slate-50/70">
-                        <td className="py-3 pr-4 font-medium text-slate-900">
-                          <div>{u.displayName}</div>
-                          {u.phone && (
-                            <div className="text-[11px] font-mono text-slate-500 tabular-nums">
-                              โทร. {u.phone}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 font-mono text-[11px] text-slate-600 tabular-nums">
-                          {u.uid}
-                        </td>
-                        <td className="py-3 px-3 font-medium">
-                          {isBootAdmin ? (
-                            <span className="text-blue-900 font-semibold">ผู้ดูแลระบบหลัก (Admin)</span>
-                          ) : u.role === 'officer' ? (
-                            <span className="text-emerald-700 font-semibold">เจ้าหน้าที่อำเภอ</span>
-                          ) : (
-                            <span className="text-slate-600">ประชาชน</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 text-slate-600">
-                          {u.accessibilityMode ? 'เปิดใช้งาน' : 'ปกติ'}
-                        </td>
-                        <td className="py-3 pl-3 text-right">
-                          {isBootAdmin ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                              <UserCheck className="w-3.5 h-3.5" />
-                              ล็อกสิทธิ์ถาวร
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={updatingId === u.uid}
-                              onClick={() => handleToggleUserRole(u)}
-                              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 font-medium hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap cursor-pointer"
-                            >
-                              {u.role === 'officer' ? 'ลดเป็นประชาชน' : 'ตั้งเป็นเจ้าหน้าที่'}
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+        <UserPermissionsManager
+          usersList={usersList}
+          searchQuery={searchTerm}
+          currentUserUid={currentUserUid}
+          currentUserEmail={currentUserEmail}
+          updatingId={updatingId}
+          setUpdatingId={setUpdatingId}
+          onSuccess={showSuccess}
+          onError={(msg) => setErrorMessage(msg)}
+          onExportCsv={downloadCsv}
+        />
       )}
     </section>
   );

@@ -1,12 +1,33 @@
 import { Timestamp } from 'firebase/firestore';
 import { DivisionId } from './data/amphoeCatalog';
 
+export type OfficerTier = 'lead' | 'staff';
+
+export type WorkGroupKey =
+  | 'registration_queue'
+  | 'licensing'
+  | 'damrongdhama'
+  | 'local_admin'
+  | 'district_office'
+  | 'mobile_unit';
+
+export type OfficerPermissionKey =
+  | 'queue_caller'
+  | 'pre_verify'
+  | 'case_management'
+  | 'security_tips'
+  | 'dashboard_view';
+
 export interface UserProfileRecord {
   uid: string;
   displayName: string;
   phone?: string;
   photoURL?: string;
   role: 'citizen' | 'officer';
+  officerTier?: OfficerTier;
+  assignedDivisions?: WorkGroupKey[];
+  officerPosition?: string;
+  officerPermissions?: OfficerPermissionKey[];
   accessibilityMode: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;

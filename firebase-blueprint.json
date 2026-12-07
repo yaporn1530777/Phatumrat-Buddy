@@ -9,6 +9,10 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "photoURL": { "type": "string", "maxLength": 500 },
         "role": { "type": "string", "enum": ["citizen", "officer"] },
+        "officerTier": { "type": "string", "enum": ["lead", "staff"] },
+        "assignedDivisions": { "type": "array" },
+        "officerPosition": { "type": "string", "maxLength": 120 },
+        "officerPermissions": { "type": "array" },
         "accessibilityMode": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

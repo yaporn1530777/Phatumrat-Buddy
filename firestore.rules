@@ -54,11 +54,29 @@ service cloud.firestore {
     // 1. User Profiles & Isolated PII
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'accessibilityMode', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'role', 'accessibilityMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoURL', 'role',
+          'officerTier', 'assignedDivisions', 'officerPosition', 'officerPermissions',
+          'accessibilityMode', 'createdAt', 'updatedAt'
+        ])
         && data.uid is string && isValidId(data.uid) && data.uid == userId
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && (!data.keys().hasAny(['photoURL']) || (data.photoURL is string && data.photoURL.size() <= 500))
         && data.role in ['citizen', 'officer']
+        && (!data.keys().hasAny(['officerTier']) || data.officerTier in ['lead', 'staff'])
+        && (!data.keys().hasAny(['officerPosition']) || (data.officerPosition is string && data.officerPosition.size() <= 120))
+        && (!data.keys().hasAny(['assignedDivisions']) || (
+          data.assignedDivisions is list
+          && data.assignedDivisions.size() <= 6
+          && data.assignedDivisions.hasOnly(['registration_queue', 'licensing', 'damrongdhama', 'local_admin', 'district_office', 'mobile_unit'])
+          && (data.assignedDivisions.size() == 0 || data.assignedDivisions[0] is string)
+        ))
+        && (!data.keys().hasAny(['officerPermissions']) || (
+          data.officerPermissions is list
+          && data.officerPermissions.size() <= 5
+          && data.officerPermissions.hasOnly(['queue_caller', 'pre_verify', 'case_management', 'security_tips', 'dashboard_view'])
+          && (data.officerPermissions.size() == 0 || data.officerPermissions[0] is string)
+        ))
         && data.accessibilityMode is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -80,7 +98,13 @@ service cloud.firestore {
       allow list: if isBootstrappedAdmin();
       allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId
         && isValidUserProfile(incoming(), userId)
-        && (incoming().role == 'citizen' || isAdmin())
+        && (
+          isAdmin() ||
+          (
+            incoming().role == 'citizen'
+            && !incoming().keys().hasAny(['officerTier', 'assignedDivisions', 'officerPosition', 'officerPermissions'])
+          )
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(userId)
