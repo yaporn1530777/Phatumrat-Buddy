@@ -40,6 +40,8 @@ import {
   Volume2,
   Vibrate,
   X,
+  Footprints,
+  Megaphone,
 } from 'lucide-react';
 import {
   auth,
@@ -53,7 +55,7 @@ import {
   OperationType,
   phoneToCitizenEmail,
 } from './firebase';
-import { BRANCH_OPTIONS, DivisionId } from './data/amphoeCatalog';
+import { DivisionId, getBranchDisplayName } from './data/amphoeCatalog';
 import { triggerQueueCallAlert, unlockQueueAudio } from './utils/queueAlert';
 import {
   CounterFeedbackRecord,
@@ -62,18 +64,18 @@ import {
   MobileUnitRecord,
   OfficeRequestRecord,
   PermitRecord,
-  ReminderRecord,
   SavedChecklistRecord,
   SecurityTipRecord,
   SmartQueueRecord,
   StatusRequestRecord,
   UserProfileRecord,
 } from './types';
-import { SmartQueueModule } from './components/SmartQueueModule';
+import { QueueBookingMode, SmartQueueModule } from './components/SmartQueueModule';
 import { DivisionsHub } from './components/DivisionsHub';
 import { SmartAssistantModule } from './components/SmartAssistantModule';
 import { RemindersAndAccessibility } from './components/RemindersAndAccessibility';
 import { OfficerConsole } from './components/OfficerConsole';
+import { QueueCallerConsole } from './components/QueueCallerConsole';
 import {
   CitizenLoginDetails,
   LoginScreen,
@@ -89,7 +91,14 @@ import {
   TRANSLATIONS,
 } from './i18n';
 
-type AppView = 'overview' | 'queue' | 'divisions' | 'assistant' | 'reminders' | 'officer';
+type AppView =
+  | 'overview'
+  | 'queue'
+  | 'divisions'
+  | 'assistant'
+  | 'reminders'
+  | 'officer'
+  | 'queue_caller';
 
 function sortByCreatedDesc<T extends { createdAt?: { toMillis?: () => number } }>(items: T[]): T[] {
   return [...items].sort((a, b) => {
@@ -114,6 +123,8 @@ export default function App() {
   const [activeDivision, setActiveDivision] = useState<DivisionId>('registration');
   const [navHistory, setNavHistory] = useState<Array<{ view: AppView; division: DivisionId }>>([]);
   const [preselectedServiceId, setPreselectedServiceId] = useState<string | undefined>(undefined);
+  const [preselectedQueueMode, setPreselectedQueueMode] = useState<QueueBookingMode>('online');
+  const [queuePreselectNonce, setQueuePreselectNonce] = useState(0);
   const [accessibilityMode, setAccessibilityMode] = useState(false);
   const [lang, setLang] = useState<AppLang>(getInitialLang);
   const t = TRANSLATIONS[lang];
@@ -123,7 +134,6 @@ export default function App() {
   const [permits, setPermits] = useState<PermitRecord[]>([]);
   const [damrongCases, setDamrongCases] = useState<DamrongdhamaRecord[]>([]);
   const [disasters, setDisasters] = useState<DisasterReportRecord[]>([]);
-  const [reminders, setReminders] = useState<ReminderRecord[]>([]);
   const [mobileUnits, setMobileUnits] = useState<MobileUnitRecord[]>([]);
   const [savedChecklists, setSavedChecklists] = useState<SavedChecklistRecord[]>([]);
   const [officeRequests, setOfficeRequests] = useState<OfficeRequestRecord[]>([]);
@@ -164,6 +174,28 @@ export default function App() {
 
   const isAuthorized = isAuthorizedFirebaseUser(user);
   const isAdmin = isBootstrappedAdminUser(user);
+
+  // Strictly restrict Back-Office and Queue Caller views to verified Administrator only
+  useEffect(() => {
+    if (!isAdmin) {
+      if (view === 'officer' || view === 'queue_caller') {
+        setView('overview');
+      }
+      setNavHistory((prev) =>
+        prev.filter((item) => item.view !== 'officer' && item.view !== 'queue_caller')
+      );
+      setAllQueues([]);
+      setAllPermits([]);
+      setAllDamrong([]);
+      setAllDisasters([]);
+      setAllMobileUnits([]);
+      setAllOfficeRequests([]);
+      setAllStatusRequests([]);
+      setAllFeedback([]);
+      setAllUsers([]);
+      setSecurityTips([]);
+    }
+  }, [isAdmin, view]);
 
   // Sync Accessibility class & language on <html>
   useEffect(() => {
@@ -356,7 +388,6 @@ export default function App() {
         setPermits([]);
         setDamrongCases([]);
         setDisasters([]);
-        setReminders([]);
         setMobileUnits([]);
         setSavedChecklists([]);
         setOfficeRequests([]);
@@ -393,7 +424,6 @@ export default function App() {
     listenUserCollection<PermitRecord>('permits', setPermits);
     listenUserCollection<DamrongdhamaRecord>('damrongdhama', setDamrongCases);
     listenUserCollection<DisasterReportRecord>('disasters', setDisasters);
-    listenUserCollection<ReminderRecord>('reminders', setReminders);
     listenUserCollection<MobileUnitRecord>('mobile_units', setMobileUnits);
     listenUserCollection<SavedChecklistRecord>('checklists', setSavedChecklists);
     listenUserCollection<OfficeRequestRecord>('office_requests', setOfficeRequests);
@@ -448,8 +478,7 @@ export default function App() {
 
     if (newlyCalled) {
       setCalledAlertQueue(newlyCalled);
-      const branchName =
-        BRANCH_OPTIONS.find((b) => b.id === newlyCalled.branch)?.name || 'ที่ว่าการอำเภอปทุมรัตต์';
+      const branchName = getBranchDisplayName(newlyCalled.branch, newlyCalled.divisionId);
       void triggerQueueCallAlert({
         ticketNumber: newlyCalled.ticketNumber,
         counterNumber: newlyCalled.counterNumber,
@@ -472,9 +501,9 @@ export default function App() {
     speakText,
   ]);
 
-  // Attach admin-scoped listeners only when user is verified bootstrapped admin and viewing officer tab
+  // Attach admin-scoped listeners when user is verified bootstrapped admin and viewing officer or queue_caller
   useEffect(() => {
-    if (!authReady || !isAdmin || view !== 'officer') return;
+    if (!authReady || !isAdmin || (view !== 'officer' && view !== 'queue_caller')) return;
     const unsubs: Array<() => void> = [];
 
     const listenAdmin = <T extends { id: string }>(
@@ -493,39 +522,42 @@ export default function App() {
     };
 
     listenAdmin<SmartQueueRecord>('queues', setAllQueues);
-    listenAdmin<PermitRecord>('permits', setAllPermits);
-    listenAdmin<DamrongdhamaRecord>('damrongdhama', setAllDamrong);
-    listenAdmin<DisasterReportRecord>('disasters', setAllDisasters);
-    listenAdmin<MobileUnitRecord>('mobile_units', setAllMobileUnits);
-    listenAdmin<OfficeRequestRecord>('office_requests', setAllOfficeRequests);
-    listenAdmin<StatusRequestRecord>('status_requests', setAllStatusRequests);
-    listenAdmin<CounterFeedbackRecord>('feedback', setAllFeedback);
-    listenAdmin<SecurityTipRecord>('security_tips', setSecurityTips);
 
-    const usersUnsub = onSnapshot(
-      collection(db, 'users'),
-      async (snap) => {
-        const baseItems = snap.docs.map(
-          (d) => ({ ...(d.data() as UserProfileRecord), uid: d.id })
-        );
-        const enriched = await Promise.all(
-          baseItems.map(async (u) => {
-            try {
-              const contactSnap = await getDoc(doc(db, 'users', u.uid, 'private', 'contact'));
-              const phone = contactSnap.exists()
-                ? (contactSnap.data()?.phone as string | undefined)
-                : undefined;
-              return phone ? { ...u, phone } : u;
-            } catch {
-              return u;
-            }
-          })
-        );
-        setAllUsers(sortByCreatedDesc(enriched));
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'users')
-    );
-    unsubs.push(usersUnsub);
+    if (view === 'officer') {
+      listenAdmin<PermitRecord>('permits', setAllPermits);
+      listenAdmin<DamrongdhamaRecord>('damrongdhama', setAllDamrong);
+      listenAdmin<DisasterReportRecord>('disasters', setAllDisasters);
+      listenAdmin<MobileUnitRecord>('mobile_units', setAllMobileUnits);
+      listenAdmin<OfficeRequestRecord>('office_requests', setAllOfficeRequests);
+      listenAdmin<StatusRequestRecord>('status_requests', setAllStatusRequests);
+      listenAdmin<CounterFeedbackRecord>('feedback', setAllFeedback);
+      listenAdmin<SecurityTipRecord>('security_tips', setSecurityTips);
+
+      const usersUnsub = onSnapshot(
+        collection(db, 'users'),
+        async (snap) => {
+          const baseItems = snap.docs.map(
+            (d) => ({ ...(d.data() as UserProfileRecord), uid: d.id })
+          );
+          const enriched = await Promise.all(
+            baseItems.map(async (u) => {
+              try {
+                const contactSnap = await getDoc(doc(db, 'users', u.uid, 'private', 'contact'));
+                const phone = contactSnap.exists()
+                  ? (contactSnap.data()?.phone as string | undefined)
+                  : undefined;
+                return phone ? { ...u, phone } : u;
+              } catch {
+                return u;
+              }
+            })
+          );
+          setAllUsers(sortByCreatedDesc(enriched));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+      );
+      unsubs.push(usersUnsub);
+    }
 
     return () => {
       unsubs.forEach((u) => u());
@@ -669,6 +701,9 @@ export default function App() {
 
   const navigateTo = useCallback(
     (nextView: AppView, nextDivision?: DivisionId) => {
+      if ((nextView === 'officer' || nextView === 'queue_caller') && !isAdmin) {
+        return;
+      }
       const targetDiv = nextDivision ?? activeDivision;
       if (nextView === view && targetDiv === activeDivision) return;
       setNavHistory((prev) => {
@@ -686,7 +721,7 @@ export default function App() {
       setView(nextView);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [view, activeDivision]
+    [view, activeDivision, isAdmin]
   );
 
   const handleGoBack = useCallback(() => {
@@ -696,12 +731,16 @@ export default function App() {
         return [];
       }
       const previous = prev[prev.length - 1];
+      if ((previous.view === 'officer' || previous.view === 'queue_caller') && !isAdmin) {
+        setView('overview');
+        return [];
+      }
       setActiveDivision(previous.division);
       setView(previous.view);
       return prev.slice(0, -1);
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  }, [isAdmin]);
 
   const handleSignOut = async () => {
     lastUidRef.current = null;
@@ -714,10 +753,19 @@ export default function App() {
     setPermits([]);
     setDamrongCases([]);
     setDisasters([]);
-    setReminders([]);
     setMobileUnits([]);
     setSavedChecklists([]);
     setOfficeRequests([]);
+    setAllQueues([]);
+    setAllPermits([]);
+    setAllDamrong([]);
+    setAllDisasters([]);
+    setAllMobileUnits([]);
+    setAllOfficeRequests([]);
+    setAllStatusRequests([]);
+    setAllFeedback([]);
+    setAllUsers([]);
+    setSecurityTips([]);
     if (user) {
       await signOut(auth);
     }
@@ -742,8 +790,14 @@ export default function App() {
     }
   };
 
-  const handleBookServiceQueue = (divisionId: DivisionId, serviceId: string) => {
+  const handleBookServiceQueue = (
+    divisionId: DivisionId,
+    serviceId: string,
+    mode: QueueBookingMode = 'online'
+  ) => {
     setPreselectedServiceId(serviceId);
+    setPreselectedQueueMode(mode);
+    setQueuePreselectNonce((n) => n + 1);
     navigateTo('queue', divisionId);
   };
 
@@ -760,7 +814,7 @@ export default function App() {
       speakText('กำลังเปิดศูนย์ดำรงธรรมอำเภอครับ');
     } else if (s.includes('แจ้งเตือน') || s.includes('เคลื่อนที่') || s.includes('ผู้สูงอายุ')) {
       navigateTo('reminders');
-      speakText('กำลังเปิดหน้าแจ้งเตือนและหน่วยบริการเคลื่อนที่ถึงบ้านครับ');
+      speakText('กำลังเปิดหน้าโหมดผู้สูงอายุและหน่วยบริการเคลื่อนที่ถึงบ้านครับ');
     } else if (s.includes('สำนักงานอำเภอ') || s.includes('สารบรรณ') || s.includes('หอประชุม')) {
       navigateTo('divisions', 'district_office');
       speakText('กำลังเปิดงานสำนักงานอำเภอครับ');
@@ -769,14 +823,6 @@ export default function App() {
       speakText('กำลังเปิดศูนย์รวมบริการ 5 กลุ่มงานอำเภอครับ');
     }
   };
-
-  const expiringWithin60 = reminders.filter((r) => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const exp = new Date(r.expiryDate + 'T00:00:00');
-    const days = Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-    return days <= 60;
-  });
 
   const activeQueue = queues.find((q) =>
     ['waiting', 'pre_checked', 'called', 'serving'].includes(q.status)
@@ -956,15 +1002,6 @@ export default function App() {
             <span className="font-medium text-slate-800 truncate max-w-[200px] sm:max-w-none">
               {t.nav.greeting} {effectiveDisplayName}
             </span>
-            {expiringWithin60.length > 0 && (
-              <button
-                type="button"
-                onClick={() => navigateTo('reminders')}
-                className="font-semibold text-amber-800 hover:underline whitespace-nowrap cursor-pointer"
-              >
-                {t.nav.expiringPrefix} {expiringWithin60.length} {t.nav.expiringUnit}
-              </button>
-            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -984,18 +1021,32 @@ export default function App() {
             </button>
 
             {isAdmin && (
-              <button
-                type="button"
-                onClick={() => navigateTo(view === 'officer' ? 'overview' : 'officer')}
-                className={`inline-flex items-center gap-1 min-h-[42px] px-3 py-1.5 rounded-xl border font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
-                  view === 'officer'
-                    ? 'bg-rose-700 text-white border-rose-700 hover:bg-rose-800'
-                    : 'bg-gradient-to-r from-blue-950 to-blue-900 text-white border-blue-950 hover:opacity-95'
-                }`}
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>{view === 'officer' ? t.nav.backToHome : t.nav.backOffice}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigateTo(view === 'queue_caller' ? 'overview' : 'queue_caller')}
+                  className={`inline-flex items-center gap-1 min-h-[42px] px-3 py-1.5 rounded-xl border font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
+                    view === 'queue_caller'
+                      ? 'bg-emerald-700 text-white border-emerald-700 hover:bg-emerald-800'
+                      : 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+                  }`}
+                >
+                  <Megaphone className="w-3.5 h-3.5" />
+                  <span>{view === 'queue_caller' ? t.nav.backToHome : t.nav.queueCaller}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo(view === 'officer' ? 'overview' : 'officer')}
+                  className={`inline-flex items-center gap-1 min-h-[42px] px-3 py-1.5 rounded-xl border font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
+                    view === 'officer'
+                      ? 'bg-rose-700 text-white border-rose-700 hover:bg-rose-800'
+                      : 'bg-gradient-to-r from-blue-950 to-blue-900 text-white border-blue-950 hover:opacity-95'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>{view === 'officer' ? t.nav.backToHome : t.nav.backOffice}</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -1044,9 +1095,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    const branchName =
-                      BRANCH_OPTIONS.find((b) => b.id === activeQueue.branch)?.name ||
-                      'ที่ว่าการอำเภอปทุมรัตต์';
+                    const branchName = getBranchDisplayName(
+                      activeQueue.branch,
+                      activeQueue.divisionId
+                    );
                     void triggerQueueCallAlert({
                       ticketNumber: activeQueue.ticketNumber,
                       counterNumber: activeQueue.counterNumber,
@@ -1124,7 +1176,23 @@ export default function App() {
                     label: t.home.apps.queue,
                     icon: CalendarCheck,
                     bgClass: 'bg-gradient-to-br from-rose-600 to-rose-700 text-white border border-rose-700/80 shadow-sm shadow-rose-900/20',
-                    onClick: () => navigateTo('queue'),
+                    onClick: () => {
+                      setPreselectedQueueMode('online');
+                      setQueuePreselectNonce((n) => n + 1);
+                      navigateTo('queue');
+                    },
+                  },
+                  {
+                    id: 'app-walkin',
+                    label: t.home.apps.walkin,
+                    icon: Footprints,
+                    bgClass: 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white border border-emerald-600/80 shadow-sm shadow-emerald-900/20',
+                    onClick: () => {
+                      setPreselectedServiceId('id_new_renew_lost');
+                      setPreselectedQueueMode('walkin');
+                      setQueuePreselectNonce((n) => n + 1);
+                      navigateTo('queue');
+                    },
                   },
                   {
                     id: 'app-ai',
@@ -1185,12 +1253,19 @@ export default function App() {
                   {
                     id: 'app-reminders',
                     label: t.home.apps.reminders,
-                    icon: BellRing,
+                    icon: Accessibility,
                     bgClass: 'bg-gradient-to-br from-orange-500 to-rose-600 text-white border border-orange-600/80 shadow-sm shadow-orange-900/20',
                     onClick: () => navigateTo('reminders'),
                   },
                   ...(isAdmin
                     ? [
+                        {
+                          id: 'app-queue-caller',
+                          label: t.home.apps.queueCaller,
+                          icon: Megaphone,
+                          bgClass: 'bg-gradient-to-br from-emerald-600 to-teal-700 text-white border border-emerald-700 shadow-sm shadow-emerald-900/20',
+                          onClick: () => navigateTo('queue_caller'),
+                        },
                         {
                           id: 'app-backoffice',
                           label: t.home.apps.backoffice,
@@ -1241,6 +1316,8 @@ export default function App() {
             user={isAuthorized ? user : null}
             queues={queues}
             preselectedServiceId={preselectedServiceId}
+            preselectedMode={preselectedQueueMode}
+            preselectNonce={queuePreselectNonce}
             onRequestSignIn={handleGoogleSignIn}
             onSpeakText={speakText}
             soundEnabled={queueSoundEnabled}
@@ -1253,9 +1330,8 @@ export default function App() {
             onTestAlert={(targetQueue) => {
               const target = targetQueue || activeQueue;
               const branchName = target
-                ? BRANCH_OPTIONS.find((b) => b.id === target.branch)?.name ||
-                  'ที่ว่าการอำเภอปทุมรัตต์'
-                : 'ที่ว่าการอำเภอปทุมรัตต์';
+                ? getBranchDisplayName(target.branch, target.divisionId)
+                : 'สำนักทะเบียนอำเภอปทุมรัตต์';
               void unlockQueueAudio();
               void triggerQueueCallAlert({
                 ticketNumber: target?.ticketNumber || '1-001',
@@ -1301,11 +1377,9 @@ export default function App() {
         {view === 'reminders' && (
           <RemindersAndAccessibility
             user={isAuthorized ? user : null}
-            reminders={reminders}
             mobileUnits={mobileUnits}
             accessibilityMode={accessibilityMode}
             onToggleAccessibility={handleToggleAccessibility}
-            onBookRenewal={handleBookServiceQueue}
             onRequestSignIn={handleGoogleSignIn}
             onVoiceNavigate={handleVoiceNavigate}
             onSpeakText={speakText}
@@ -1327,6 +1401,15 @@ export default function App() {
             currentUserUid={user.uid}
             currentUserEmail={user.email || ''}
             onBackToHome={() => setView('overview')}
+            onOpenQueueCaller={() => navigateTo('queue_caller')}
+          />
+        )}
+
+        {view === 'queue_caller' && isAdmin && user && (
+          <QueueCallerConsole
+            queues={allQueues}
+            onBackToHome={() => setView('overview')}
+            onOpenBackOffice={() => navigateTo('officer')}
           />
         )}
       </main>
@@ -1367,7 +1450,7 @@ export default function App() {
           { id: 'queue', label: t.nav.queueShort, icon: CalendarCheck },
           { id: 'divisions', label: t.nav.divisionsShort, icon: Layers },
           { id: 'assistant', label: t.nav.assistant, icon: Bot },
-          { id: 'reminders', label: t.nav.remindersShort, icon: BellRing },
+          { id: 'reminders', label: t.nav.remindersShort, icon: Accessibility },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = view === tab.id;
@@ -1426,8 +1509,7 @@ export default function App() {
 
             <div className="bg-gradient-to-br from-blue-950 to-blue-900 text-white rounded-2xl p-5 text-center space-y-2">
               <p className="text-xs text-blue-200">
-                {BRANCH_OPTIONS.find((b) => b.id === calledAlertQueue.branch)?.name ||
-                  'ที่ว่าการอำเภอปทุมรัตต์'}
+                {getBranchDisplayName(calledAlertQueue.branch, calledAlertQueue.divisionId)}
               </p>
               <p className="font-mono text-4xl font-bold tracking-wider tabular-nums text-amber-300">
                 {calledAlertQueue.ticketNumber}
@@ -1456,9 +1538,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  const branchName =
-                    BRANCH_OPTIONS.find((b) => b.id === calledAlertQueue.branch)?.name ||
-                    'ที่ว่าการอำเภอปทุมรัตต์';
+                  const branchName = getBranchDisplayName(
+                    calledAlertQueue.branch,
+                    calledAlertQueue.divisionId
+                  );
                   void unlockQueueAudio();
                   void triggerQueueCallAlert({
                     ticketNumber: calledAlertQueue.ticketNumber,

@@ -23,6 +23,10 @@ import {
   BookOpen,
   ExternalLink,
   Globe,
+  Ticket,
+  CalendarClock,
+  CalendarCheck,
+  Footprints,
 } from 'lucide-react';
 import {
   BORA_MANUAL_URL,
@@ -53,7 +57,11 @@ interface DivisionsHubProps {
   user: User | null;
   activeDivision: DivisionId;
   onChangeDivision: (div: DivisionId) => void;
-  onBookServiceQueue: (divisionId: DivisionId, serviceId: string) => void;
+  onBookServiceQueue: (
+    divisionId: DivisionId,
+    serviceId: string,
+    mode?: 'online' | 'walkin'
+  ) => void;
   onRequestSignIn: () => void;
   permits: PermitRecord[];
   damrongCases: DamrongdhamaRecord[];
@@ -211,7 +219,12 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
 
   // Registration & BORA 1548 Manual state
   const [regGroupFilter, setRegGroupFilter] = useState<
-    'ทั้งหมด' | 'บัตรประจำตัวประชาชน' | 'ทะเบียนราษฎร' | 'ทะเบียนทั่วไป' | 'งานสัญชาติ'
+    | 'ทั้งหมด'
+    | 'บัตรประจำตัวประชาชน'
+    | 'ทะเบียนราษฎร'
+    | 'ทะเบียนทั่วไป'
+    | 'งานสัญชาติ'
+    | 'เรื่องอื่น ๆ'
   >('ทั้งหมด');
   const [activeManualCat, setActiveManualCat] = useState<BoraManualCategoryId | null>(null);
   const [expandedManualTopicId, setExpandedManualTopicId] = useState<string | null>(null);
@@ -534,14 +547,69 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
       {/* Registration & Civil ID + BORA 1548 Manual */}
       {activeDivision === 'registration' && (
         <div className="space-y-6">
+          {/* Separated Queue Icons: Online Booking vs Walk-in */}
+          <div className="bg-gradient-to-br from-sky-50 to-blue-50/70 border border-sky-200 rounded-2xl p-4 sm:p-6 space-y-4">
+            <div>
+              <h2 className="text-base sm:text-lg font-semibold text-slate-900 flex items-center gap-2">
+                <Ticket className="w-5 h-5 text-blue-900 shrink-0" />
+                <span>ระบบจองคิวงานทะเบียนและบัตรประจำตัวประชาชน</span>
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                เลือกช่องทางเข้ารับบริการที่สะดวก: จองคิวออนไลน์ล่วงหน้า หรือรับบัตรคิว Walk in เพื่อเข้าใช้บริการวันนี้ทันที
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+              <button
+                type="button"
+                onClick={() =>
+                  onBookServiceQueue('registration', 'id_new_renew_lost', 'online')
+                }
+                className="min-h-[76px] p-4 rounded-2xl bg-white border border-rose-200 hover:border-rose-400 hover:shadow-sm transition-all flex items-center gap-4 text-left cursor-pointer group"
+              >
+                <span className="w-14 h-14 rounded-2xl bg-gradient-to-br from-rose-600 to-rose-700 text-white border border-rose-700/80 shadow-sm shadow-rose-900/20 flex items-center justify-center shrink-0 group-hover:-translate-y-0.5 transition-transform">
+                  <CalendarCheck className="w-7 h-7 stroke-[2.1]" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm sm:text-base font-bold text-slate-900">
+                    จองคิวออนไลน์
+                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                    เลือกวัน ช่วงเวลา และจุดบริการล่วงหน้า (เลขคิว 1-001, 3-001...)
+                  </p>
+                </div>
+                <ArrowRight className="w-4 h-4 text-rose-700 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onBookServiceQueue('registration', 'id_new_renew_lost', 'walkin')
+                }
+                className="min-h-[76px] p-4 rounded-2xl bg-white border border-emerald-200 hover:border-emerald-400 hover:shadow-sm transition-all flex items-center gap-4 text-left cursor-pointer group"
+              >
+                <span className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white border border-emerald-600/80 shadow-sm shadow-emerald-900/20 flex items-center justify-center shrink-0 group-hover:-translate-y-0.5 transition-transform">
+                  <Footprints className="w-7 h-7 stroke-[2.1]" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm sm:text-base font-bold text-slate-900">Walk in</div>
+                  <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                    รับบัตรคิวหน้าเคาน์เตอร์สำหรับเข้ารับบริการวันนี้ทันที (เลขคิว W1-001...)
+                  </p>
+                </div>
+                <ArrowRight className="w-4 h-4 text-emerald-700 shrink-0" />
+              </button>
+            </div>
+          </div>
+
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
             <div className="border-b border-slate-100 pb-3 space-y-3">
               <div>
                 <h2 className="text-base sm:text-xl font-semibold text-slate-900">
-                  งานทะเบียนและบัตรประจำตัวประชาชน
+                  รายการบริการงานทะเบียนและบัตรประจำตัวประชาชน
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                  เลือกบริการเพื่อดูรายการเอกสารที่ต้องเตรียมตามคู่มือกรมการปกครอง (สายด่วน 1548) และจองคิวล่วงหน้า
+                  เลือกบริการเพื่อดูรายการเอกสารที่ต้องเตรียมตามคู่มือกรมการปกครอง (สายด่วน 1548) และเลือกจองคิวออนไลน์หรือ Walk in
                 </p>
               </div>
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -552,6 +620,7 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
                     'ทะเบียนราษฎร',
                     'ทะเบียนทั่วไป',
                     'งานสัญชาติ',
+                    'เรื่องอื่น ๆ',
                   ] as const
                 ).map((group) => {
                   const isActive = regGroupFilter === group;
@@ -606,14 +675,26 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
                         </ul>
                       )}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => onBookServiceQueue('registration', service.id)}
-                        className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-blue-800 text-white text-xs sm:text-sm font-semibold rounded-lg hover:bg-blue-900 shadow-xs transition-colors cursor-pointer"
+                        onClick={() =>
+                          onBookServiceQueue('registration', service.id, 'online')
+                        }
+                        className="flex-1 min-w-[116px] min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-rose-700 text-white text-xs font-semibold rounded-lg hover:bg-rose-800 shadow-xs transition-colors whitespace-nowrap cursor-pointer"
                       >
-                        <span>จองคิว</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
+                        <CalendarCheck className="w-3.5 h-3.5 shrink-0" />
+                        <span>จองคิวออนไลน์</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onBookServiceQueue('registration', service.id, 'walkin')
+                        }
+                        className="flex-1 min-w-[92px] min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-700 text-white text-xs font-semibold rounded-lg hover:bg-emerald-800 shadow-xs transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <Footprints className="w-3.5 h-3.5 shrink-0" />
+                        <span>Walk in</span>
                       </button>
                       <button
                         type="button"
@@ -794,16 +875,26 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
                           </div>
                         </div>
 
-                        <div className="pt-2 border-t border-slate-200/70 flex justify-end">
+                        <div className="pt-2 border-t border-slate-200/70 flex flex-wrap justify-end gap-2">
                           <button
                             type="button"
                             onClick={() =>
-                              onBookServiceQueue('registration', topic.linkedServiceId)
+                              onBookServiceQueue('registration', topic.linkedServiceId, 'online')
                             }
-                            className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 bg-blue-900 text-white text-xs sm:text-sm font-medium rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 bg-rose-700 text-white text-xs sm:text-sm font-medium rounded-lg hover:bg-rose-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
-                            <span>จองคิวบริการนี้</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
+                            <CalendarCheck className="w-3.5 h-3.5" />
+                            <span>จองคิวออนไลน์</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onBookServiceQueue('registration', topic.linkedServiceId, 'walkin')
+                            }
+                            className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-700 text-white text-xs sm:text-sm font-medium rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Footprints className="w-3.5 h-3.5" />
+                            <span>Walk in</span>
                           </button>
                         </div>
                       </div>
@@ -821,6 +912,54 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
       {/* Division 2: Local Administration & Administrative Licensing */}
       {activeDivision === 'licensing' && (
         <div className="space-y-8">
+          {/* Admin & Permits Smart Queue Banner */}
+          <div className="bg-gradient-to-br from-slate-50 to-blue-50/60 border border-slate-300 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+                  <Ticket className="w-5 h-5 text-slate-800" />
+                  ระบบจองคิวงานปกครองและใบอนุญาต (ล่วงหน้า)
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                  นัดหมายยื่นเอกสารตัวจริง ตรวจคุณสมบัติ หรือสอบถามงานปกครอง ณ ที่ว่าการอำเภอปทุมรัตต์ (ช่องหมายเลข 7 · ออกบัตรคิว 7-001 เป็นต้นไป)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onBookServiceQueue('licensing', 'lic_firearm_p3_p4')}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 text-white text-sm font-semibold rounded-xl hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <CalendarClock className="w-4 h-4" />
+                <span>จองคิวงานปกครอง</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {CIVIC_SERVICES.filter((s) => s.divisionId === 'licensing').map((svc) => (
+                <div
+                  key={svc.id}
+                  className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">{svc.name}</h3>
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">{svc.description}</p>
+                    <p className="text-[11px] font-medium text-slate-500 mt-2 tabular-nums">
+                      เวลา ~{svc.estimatedMinutes} นาที · {svc.feeText}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onBookServiceQueue('licensing', svc.id)}
+                    className="w-full py-2 px-3 bg-blue-900 text-white text-xs font-medium rounded-lg hover:bg-blue-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <span>จองคิวบริการนี้</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             <form
               onSubmit={handleSubmitPermit}
@@ -1104,11 +1243,60 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
 
       {/* Division 3: Damrongdhama Center & Dispute Mediation */}
       {activeDivision === 'damrongdhama' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <form
-            onSubmit={handleSubmitDamrong}
-            className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5"
-          >
+        <div className="space-y-6">
+          {/* Damrongdhama Smart Queue Banner */}
+          <div className="bg-gradient-to-br from-amber-50 to-orange-50/60 border border-amber-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+                  <Ticket className="w-5 h-5 text-amber-700" />
+                  ระบบจองคิวศูนย์ดำรงธรรมอำเภอ (ล่วงหน้า)
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                  นัดหมายเข้าพบเจ้าหน้าที่ ณ ที่ว่าการอำเภอปทุมรัตต์ (ช่องหมายเลข 2 · ออกบัตรคิว 2-001 เป็นต้นไป) พร้อมเสียงเรียกคิวอัตโนมัติ
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onBookServiceQueue('damrongdhama', 'damrong_complaint')}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-600 text-white text-sm font-semibold rounded-xl hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <CalendarClock className="w-4 h-4" />
+                <span>จองคิวศูนย์ดำรงธรรม</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {CIVIC_SERVICES.filter((s) => s.divisionId === 'damrongdhama').map((svc) => (
+                <div
+                  key={svc.id}
+                  className="bg-white border border-amber-200/80 rounded-xl p-4 flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">{svc.name}</h3>
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">{svc.description}</p>
+                    <p className="text-[11px] font-medium text-slate-500 mt-2 tabular-nums">
+                      เวลาโดยประมาณ ~{svc.estimatedMinutes} นาที · {svc.feeText}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onBookServiceQueue('damrongdhama', svc.id)}
+                    className="w-full py-2 px-3 bg-blue-900 text-white text-xs font-medium rounded-lg hover:bg-blue-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <span>จองคิวบริการนี้</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <form
+              onSubmit={handleSubmitDamrong}
+              className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5"
+            >
             <div className="border-b border-slate-100 pb-4">
               <h2 className="text-xl font-semibold text-slate-900 flex items-center gap-2">
                 <Scale className="w-5 h-5 text-blue-900" />
@@ -1166,12 +1354,14 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
                       <option value="หนี้นอกระบบ">ปัญหาหนี้นอกระบบ / ดอกเบี้ยเกินกฎหมาย</option>
                       <option value="เสียงรบกวนและมลพิษ">เหตุเดือดร้อนรำคาญ / เสียงรบกวน</option>
                       <option value="สาธารณูปโภคและบริการรัฐ">ปัญหาสาธารณูปโภค / ร้องเรียนบริการ</option>
+                      <option value="เรื่องอื่น ๆ">เรื่องอื่น ๆ</option>
                     </>
                   ) : (
                     <>
                       <option value="ไกล่เกลี่ยข้อพิพาททางแพ่ง">ไกล่เกลี่ยข้อพิพาททางแพ่ง (หนี้สิน/สัญญา/ที่ดิน)</option>
                       <option value="ไกล่เกลี่ยข้อพิพาททางอาญา">ไกล่เกลี่ยข้อพิพาททางอาญาอันยอมความได้</option>
                       <option value="ข้อพิพาทในชุมชน/ครอบครัว">ข้อพิพาทในครอบครัวและเพื่อนบ้าน</option>
+                      <option value="เรื่องอื่น ๆ">เรื่องอื่น ๆ</option>
                     </>
                   )}
                 </select>
@@ -1316,6 +1506,7 @@ export const DivisionsHub: React.FC<DivisionsHubProps> = ({
               </div>
             )}
           </div>
+        </div>
         </div>
       )}
 

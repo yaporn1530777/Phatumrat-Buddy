@@ -15,6 +15,7 @@ import {
   MapPin,
   UserCheck,
   UserCog,
+  Megaphone,
 } from 'lucide-react';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
@@ -23,7 +24,7 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../firebase';
-import { BRANCH_OPTIONS } from '../data/amphoeCatalog';
+import { getBranchDisplayName } from '../data/amphoeCatalog';
 import {
   CounterFeedbackRecord,
   DamrongdhamaRecord,
@@ -37,6 +38,7 @@ import {
   UserProfileRecord,
 } from '../types';
 import { formatIsoToDayFirst } from './ThaiDateField';
+import { OfficerDashboard } from './OfficerDashboard';
 
 interface OfficerConsoleProps {
   queues: SmartQueueRecord[];
@@ -52,6 +54,7 @@ interface OfficerConsoleProps {
   currentUserUid: string;
   currentUserEmail: string;
   onBackToHome: () => void;
+  onOpenQueueCaller?: () => void;
 }
 
 type AdminTab = 'overview' | 'queues' | 'cases' | 'tips' | 'feedback' | 'users';
@@ -165,6 +168,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
   currentUserUid,
   currentUserEmail,
   onBackToHome,
+  onOpenQueueCaller,
 }) => {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [searchTerm, setSearchTerm] = useState('');
@@ -302,8 +306,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
     return queues.filter((q) => {
       if (queueFilter !== 'all' && q.status !== queueFilter) return false;
       if (!normalizedQuery) return true;
-      const branchName =
-        BRANCH_OPTIONS.find((b) => b.id === q.branch)?.name || 'ที่ว่าการอำเภอปทุมรัตต์';
+      const branchName = getBranchDisplayName(q.branch, q.divisionId);
       return [q.ticketNumber, q.citizenName, q.serviceName, branchName, q.date, q.timeSlot]
         .join(' ')
         .toLowerCase()
@@ -413,65 +416,6 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
     [statusRequests, caseFilter, normalizedQuery]
   );
 
-  const moduleBreakdown = [
-    {
-      label: 'คิวบริการงานทะเบียนและบัตรฯ',
-      total: queues.length,
-      pending: pendingQueuesCount,
-      done: queues.filter((q) => q.status === 'completed').length,
-      targetTab: 'queues' as AdminTab,
-    },
-    {
-      label: 'คำขออนุญาตทางปกครอง (ป.3/ป.4/โรงแรม)',
-      total: permits.length,
-      pending: permits.filter((x) => !['approved', 'rejected'].includes(x.status)).length,
-      done: permits.filter((x) => x.status === 'approved').length,
-      targetTab: 'cases' as AdminTab,
-    },
-    {
-      label: 'ศูนย์ดำรงธรรม (ร้องเรียน / ไกล่เกลี่ย)',
-      total: damrongCases.length,
-      pending: damrongCases.filter((x) => x.status !== 'resolved').length,
-      done: damrongCases.filter((x) => x.status === 'resolved').length,
-      targetTab: 'cases' as AdminTab,
-    },
-    {
-      label: 'รายงานสาธารณภัย & บรรเทาทุกข์',
-      total: disasters.length,
-      pending: disasters.filter((x) => x.status !== 'completed').length,
-      done: disasters.filter((x) => x.status === 'completed').length,
-      targetTab: 'cases' as AdminTab,
-    },
-    {
-      label: 'หน่วยบริการเคลื่อนที่ถึงบ้าน (ผู้สูงอายุ/ติดเตียง)',
-      total: mobileUnits.length,
-      pending: mobileUnits.filter((x) => x.status !== 'completed').length,
-      done: mobileUnits.filter((x) => x.status === 'completed').length,
-      targetTab: 'cases' as AdminTab,
-    },
-    {
-      label: 'งานสำนักงานอำเภอ & จองหอประชุม',
-      total: officeRequests.length,
-      pending: officeRequests.filter((x) => !['completed', 'rejected'].includes(x.status)).length,
-      done: officeRequests.filter((x) => x.status === 'completed').length,
-      targetTab: 'cases' as AdminTab,
-    },
-    {
-      label: 'งานสถานะบุคคล & บัตรประจำตัว',
-      total: statusRequests.length,
-      pending: statusRequests.filter((x) => !['approved', 'rejected'].includes(x.status)).length,
-      done: statusRequests.filter((x) => x.status === 'approved').length,
-      targetTab: 'cases' as AdminTab,
-    },
-    {
-      label: 'แจ้งเบาะแสความมั่นคง (ไม่ระบุตัวตน)',
-      total: securityTips.length,
-      pending: securityTips.filter((x) => x.status !== 'closed').length,
-      done: securityTips.filter((x) => x.status === 'closed').length,
-      targetTab: 'tips' as AdminTab,
-    },
-  ];
-
   const handleExportQueuesCsv = () => {
     downloadCsv(
       `phatumrat-queues-${new Date().toISOString().slice(0, 10)}.csv`,
@@ -480,7 +424,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
         q.ticketNumber,
         q.citizenName,
         q.serviceName,
-        BRANCH_OPTIONS.find((b) => b.id === q.branch)?.name || 'ที่ว่าการอำเภอปทุมรัตต์',
+        getBranchDisplayName(q.branch, q.divisionId),
         q.date,
         q.timeSlot,
         QUEUE_STATUS_LABELS[q.status],
@@ -532,6 +476,16 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenQueueCaller && (
+              <button
+                type="button"
+                onClick={onOpenQueueCaller}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Megaphone className="w-3.5 h-3.5" />
+                <span>เปิดระบบเรียกคิวแยก</span>
+              </button>
+            )}
             {(tab === 'queues' || tab === 'cases') && (
               <button
                 type="button"
@@ -553,84 +507,86 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
           </div>
         </div>
 
-        {/* Summary KPI Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <button
-            type="button"
-            onClick={() => setTab('queues')}
-            className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
-          >
-            <p className="text-xs text-slate-500">คิวรอ/กำลังดำเนินการ</p>
-            <p className="font-mono text-2xl font-bold text-blue-950 tabular-nums mt-1">
-              {pendingQueuesCount}
-              <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
-                / {queues.length}
-              </span>
-            </p>
-          </button>
+        {/* Summary KPI Strip (shown on management sub-tabs; Dashboard tab renders full analytics) */}
+        {tab !== 'overview' && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            <button
+              type="button"
+              onClick={() => setTab('queues')}
+              className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
+            >
+              <p className="text-xs text-slate-500">คิวรอ/กำลังดำเนินการ</p>
+              <p className="font-mono text-2xl font-bold text-blue-950 tabular-nums mt-1">
+                {pendingQueuesCount}
+                <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
+                  / {queues.length}
+                </span>
+              </p>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setTab('cases')}
-            className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
-          >
-            <p className="text-xs text-slate-500">คำขอ 5 กลุ่มงานค้างตรวจ</p>
-            <p className="font-mono text-2xl font-bold text-amber-700 tabular-nums mt-1">
-              {pendingCasesCount}
-              <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
-                / {totalCasesCount}
-              </span>
-            </p>
-          </button>
+            <button
+              type="button"
+              onClick={() => setTab('cases')}
+              className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
+            >
+              <p className="text-xs text-slate-500">คำขอ 5 กลุ่มงานค้างตรวจ</p>
+              <p className="font-mono text-2xl font-bold text-amber-700 tabular-nums mt-1">
+                {pendingCasesCount}
+                <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
+                  / {totalCasesCount}
+                </span>
+              </p>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setTab('tips')}
-            className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
-          >
-            <p className="text-xs text-slate-500">เบาะแสความมั่นคง</p>
-            <p className="font-mono text-2xl font-bold text-red-700 tabular-nums mt-1">
-              {securityTips.filter((t) => t.status !== 'closed').length}
-              <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
-                / {securityTips.length}
-              </span>
-            </p>
-          </button>
+            <button
+              type="button"
+              onClick={() => setTab('tips')}
+              className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
+            >
+              <p className="text-xs text-slate-500">เบาะแสความมั่นคง</p>
+              <p className="font-mono text-2xl font-bold text-red-700 tabular-nums mt-1">
+                {securityTips.filter((t) => t.status !== 'closed').length}
+                <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
+                  / {securityTips.length}
+                </span>
+              </p>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setTab('feedback')}
-            className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
-          >
-            <p className="text-xs text-slate-500">คะแนนพึงพอใจเฉลี่ย</p>
-            <p className="font-mono text-2xl font-bold text-emerald-700 tabular-nums mt-1">
-              {avgRating ?? '-'}
-              <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
-                ({feedbackList.length} รีวิว)
-              </span>
-            </p>
-          </button>
+            <button
+              type="button"
+              onClick={() => setTab('feedback')}
+              className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
+            >
+              <p className="text-xs text-slate-500">คะแนนพึงพอใจเฉลี่ย</p>
+              <p className="font-mono text-2xl font-bold text-emerald-700 tabular-nums mt-1">
+                {avgRating ?? '-'}
+                <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
+                  ({feedbackList.length} รีวิว)
+                </span>
+              </p>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setTab('users')}
-            className="col-span-2 sm:col-span-1 text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
-          >
-            <p className="text-xs text-slate-500">บัญชีผู้ใช้งาน</p>
-            <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-1">
-              {usersList.length}
-              <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
-                (เจ้าหน้าที่ {usersList.filter((u) => u.role === 'officer').length})
-              </span>
-            </p>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setTab('users')}
+              className="col-span-2 sm:col-span-1 text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
+            >
+              <p className="text-xs text-slate-500">บัญชีผู้ใช้งาน</p>
+              <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-1">
+                {usersList.length}
+                <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
+                  (เจ้าหน้าที่ {usersList.filter((u) => u.role === 'officer').length})
+                </span>
+              </p>
+            </button>
+          </div>
+        )}
 
         {/* Navigation Tabs + Global Search */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="เมนูระบบหลังบ้าน">
             {[
-              { id: 'overview', label: 'ภาพรวม', icon: LayoutDashboard },
+              { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
               { id: 'queues', label: `คิว (${queues.length})`, icon: CalendarCheck },
               { id: 'cases', label: `คำขอ 5 กลุ่มงาน (${totalCasesCount})`, icon: Layers },
               { id: 'tips', label: `เบาะแส (${securityTips.length})`, icon: AlertCircle },
@@ -688,59 +644,28 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
         </div>
       )}
 
-      {/* TAB 1: Overview Dashboard */}
+      {/* TAB 1: Executive Dashboard */}
       {tab === 'overview' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <div>
-              <h2 className="text-base sm:text-lg font-semibold text-slate-900">
-                สรุปปริมาณงานรายระบบ (Real-time Overview)
-              </h2>
-              <p className="text-xs text-slate-500">
-                คลิกที่แต่ละรายการเพื่อเข้าจัดการคำขอหรืออนุมัติเอกสารได้ทันที
-              </p>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs sm:text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500 text-xs">
-                  <th className="py-2.5 pr-4 font-medium">หมวดงานบริการ</th>
-                  <th className="py-2.5 px-3 text-right font-medium">ทั้งหมด</th>
-                  <th className="py-2.5 px-3 text-right font-medium">รอดำเนินการ</th>
-                  <th className="py-2.5 px-3 text-right font-medium">เสร็จสิ้น</th>
-                  <th className="py-2.5 pl-3 text-right font-medium">จัดการ</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {moduleBreakdown.map((row) => (
-                  <tr key={row.label} className="hover:bg-slate-50/70">
-                    <td className="py-3 pr-4 font-medium text-slate-900">{row.label}</td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700">
-                      {row.total}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-amber-700">
-                      {row.pending}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums text-emerald-700">
-                      {row.done}
-                    </td>
-                    <td className="py-3 pl-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setTab(row.targetTab)}
-                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-blue-900 hover:bg-blue-50 whitespace-nowrap cursor-pointer"
-                      >
-                        เปิดดูรายการ
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <OfficerDashboard
+          queues={queues}
+          permits={permits}
+          damrongCases={damrongCases}
+          disasters={disasters}
+          mobileUnits={mobileUnits}
+          securityTips={securityTips}
+          officeRequests={officeRequests}
+          statusRequests={statusRequests}
+          feedbackList={feedbackList}
+          usersList={usersList}
+          onNavigateTab={(nextTab, nextCaseFilter) => {
+            if (nextCaseFilter) {
+              setCaseFilter(nextCaseFilter);
+            } else if (nextTab === 'cases') {
+              setCaseFilter('all');
+            }
+            setTab(nextTab);
+          }}
+        />
       )}
 
       {/* TAB 2: Queues */}
@@ -780,11 +705,19 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
                   q.serviceId?.startsWith('id_') ||
                   q.serviceName.includes('บัตรประชาชน') ||
                   q.serviceName.includes('บัตรประจำตัวประชาชน');
+                const isLicensingQueue = q.divisionId === 'licensing';
+                const isDamrongQueue = q.divisionId === 'damrongdhama';
+                const isWalkInQueue =
+                  q.timeSlot.startsWith('Walk-in') || q.ticketNumber.startsWith('W');
                 const defaultCounter =
                   q.branch === 'municipality_pathumrat'
                     ? 'ช่องหมายเลข 5'
                     : isIdCardQueue
                     ? 'ช่องหมายเลข 1'
+                    : isDamrongQueue
+                    ? 'ช่องหมายเลข 2'
+                    : isLicensingQueue
+                    ? 'ช่องหมายเลข 7'
                     : 'ช่องหมายเลข 3';
 
                 return (
@@ -799,6 +732,26 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
                           {q.ticketNumber}
                         </span>
                         <span aria-hidden="true"> · </span>
+                        <span
+                          className={`font-semibold ${
+                            isWalkInQueue ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {isWalkInQueue ? 'Walk in' : 'จองคิวออนไลน์'}
+                        </span>
+                        {isDamrongQueue && (
+                          <>
+                            <span aria-hidden="true"> · </span>
+                            <span className="font-semibold text-amber-800">ศูนย์ดำรงธรรม</span>
+                          </>
+                        )}
+                        {isLicensingQueue && (
+                          <>
+                            <span aria-hidden="true"> · </span>
+                            <span className="font-semibold text-slate-700">ปกครองและใบอนุญาต</span>
+                          </>
+                        )}
+                        <span aria-hidden="true"> · </span>
                         <span className="font-medium text-slate-800">{q.citizenName}</span>
                         <span aria-hidden="true"> · </span>
                         <span className="tabular-nums">
@@ -807,9 +760,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
                       </div>
                       <h3 className="text-sm font-semibold text-slate-900 mt-1">{q.serviceName}</h3>
                       <p className="text-xs text-blue-900 font-medium mt-0.5">
-                        สถานที่:{' '}
-                        {BRANCH_OPTIONS.find((b) => b.id === q.branch)?.name ||
-                          'ที่ว่าการอำเภอปทุมรัตต์'}
+                        สถานที่: {getBranchDisplayName(q.branch, q.divisionId)}
                       </p>
                     </div>
                     <div className="text-left sm:text-right text-xs space-y-0.5">
@@ -838,6 +789,10 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
                           ? 'ระบุช่องบริการ (เช่น ช่องหมายเลข 5 หรือ 6)'
                           : isIdCardQueue
                           ? 'ระบุช่องบริการ (ช่องหมายเลข 1)'
+                          : isDamrongQueue
+                          ? 'ระบุช่องบริการ (ช่องหมายเลข 2)'
+                          : isLicensingQueue
+                          ? 'ระบุช่องบริการ (ช่องหมายเลข 7)'
                           : 'ระบุช่องบริการ (เช่น ช่องหมายเลข 3 หรือ 4)'
                       }
                       className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"

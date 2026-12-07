@@ -34,9 +34,10 @@ export function isAuthorizedFirebaseUser(user: User | null | undefined): boolean
 
 export function isBootstrappedAdminUser(user: User | null | undefined): boolean {
   if (!user || !user.emailVerified) return false;
+  const email = (user.email || '').trim().toLowerCase();
   return (
     BOOTSTRAPPED_ADMIN_UIDS.includes(user.uid as (typeof BOOTSTRAPPED_ADMIN_UIDS)[number]) ||
-    user.email === BOOTSTRAPPED_ADMIN_EMAIL
+    email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
   );
 }
 

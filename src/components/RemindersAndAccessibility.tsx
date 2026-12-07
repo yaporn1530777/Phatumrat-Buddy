@@ -1,41 +1,30 @@
 import React, { useState } from 'react';
 import {
-  BellRing,
   Accessibility,
   Mic,
   Volume2,
   Truck,
-  Trash2,
-  CalendarClock,
   CheckCircle2,
   AlertTriangle,
-  ArrowRight,
+  Download,
+  FileText,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
-import { collection, deleteDoc, doc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { DivisionId, SUBDISTRICTS } from '../data/amphoeCatalog';
+import { collection, doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { SUBDISTRICTS } from '../data/amphoeCatalog';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { MobileUnitRecord, ReminderRecord } from '../types';
+import { MobileUnitRecord } from '../types';
 import { ThaiDateField, formatIsoToDayFirst } from './ThaiDateField';
 
 interface RemindersAndAccessibilityProps {
   user: User | null;
-  reminders: ReminderRecord[];
   mobileUnits: MobileUnitRecord[];
   accessibilityMode: boolean;
   onToggleAccessibility: () => void;
-  onBookRenewal: (divisionId: DivisionId, serviceId: string) => void;
   onRequestSignIn: () => void;
   onVoiceNavigate: (spokenCommand: string) => void;
   onSpeakText: (text: string) => void;
 }
-
-const DOC_TYPE_LABEL: Record<ReminderRecord['docType'], string> = {
-  national_id: 'บัตรประจำตัวประชาชน',
-  firearm_license: 'ใบอนุญาตอาวุธปืน (ป.4)',
-  business_license: 'ใบอนุญาตประกอบกิจการ (โรงแรม/สถานบริการ/ค้าของเก่า)',
-  other_permit: 'เอกสารหรือใบอนุญาตอื่น ๆ',
-};
 
 const MOBILE_STATUS_LABEL: Record<MobileUnitRecord['status'], string> = {
   requested: 'ส่งคำขอนัดหมายแล้ว',
@@ -44,33 +33,24 @@ const MOBILE_STATUS_LABEL: Record<MobileUnitRecord['status'], string> = {
   completed: 'ให้บริการถึงบ้านเสร็จสิ้น',
 };
 
-function getDaysRemaining(expiryDateStr: string): number {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const exp = new Date(expiryDateStr + 'T00:00:00');
-  return Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+function getLocalIsoDate(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps> = ({
   user,
-  reminders,
   mobileUnits,
   accessibilityMode,
   onToggleAccessibility,
-  onBookRenewal,
   onRequestSignIn,
   onVoiceNavigate,
   onSpeakText,
 }) => {
-  // Reminder form
-  const [docType, setDocType] = useState<ReminderRecord['docType']>('national_id');
-  const [remTitle, setRemTitle] = useState('');
-  const [remRefNo, setRemRefNo] = useState('');
-  const [expiryDate, setExpiryDate] = useState(() => {
-    const in45Days = new Date(Date.now() + 45 * 86400000);
-    return in45Days.toISOString().slice(0, 10);
-  });
-
   // Mobile Unit form
   const [patientName, setPatientName] = useState('');
   const [conditionType, setConditionType] =
@@ -79,59 +59,21 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
   const [subdistrict, setSubdistrict] = useState(SUBDISTRICTS[0]);
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
-  const [preferredDate, setPreferredDate] = useState(() => {
-    const in3Days = new Date(Date.now() + 3 * 86400000);
-    return in3Days.toISOString().slice(0, 10);
-  });
+  const [preferredDate, setPreferredDate] = useState(() => getLocalIsoDate(3));
 
   const [listening, setListening] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
-
-  const handleAddReminder = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user) return onRequestSignIn();
-    setNotice(null);
-    setErrMsg(null);
-    const payload: Record<string, unknown> = {
-      userId: user.uid,
-      docType,
-      title: (remTitle.trim() || DOC_TYPE_LABEL[docType]).slice(0, 160),
-      expiryDate,
-      notifyBeforeDays: 60,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    if (remRefNo.trim()) {
-      payload.referenceNo = remRefNo.trim().slice(0, 60);
-    }
-
-    try {
-      await setDoc(doc(collection(db, 'reminders')), payload);
-      setRemTitle('');
-      setRemRefNo('');
-      setNotice('เพิ่มรายการแจ้งเตือนวันหมดอายุล่วงหน้า 60 วันเรียบร้อยแล้ว');
-    } catch (err) {
-      setErrMsg('ไม่สามารถเพิ่มรายการแจ้งเตือนได้ กรุณาลองใหม่อีกครั้ง');
-      handleFirestoreError(err, OperationType.CREATE, 'reminders');
-    }
-  };
-
-  const handleDeleteReminder = async (id: string) => {
-    if (!user) return;
-    try {
-      await deleteDoc(doc(db, 'reminders', id));
-    } catch (err) {
-      setErrMsg('ไม่สามารถลบรายการแจ้งเตือนได้ กรุณาลองใหม่อีกครั้ง');
-      handleFirestoreError(err, OperationType.DELETE, `reminders/${id}`);
-    }
-  };
 
   const handleBookMobileUnit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return onRequestSignIn();
     setNotice(null);
     setErrMsg(null);
+    if (phone.trim().length < 6) {
+      setErrMsg('กรุณากรอกเบอร์โทรศัพท์ผู้ติดต่ออย่างน้อย 6 หลัก');
+      return;
+    }
     try {
       await setDoc(doc(collection(db, 'mobile_units')), {
         userId: user.uid,
@@ -199,8 +141,6 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
     recognition.onend = () => setListening(false);
     recognition.start();
   };
-
-  const expiringSoonCount = reminders.filter((r) => getDaysRemaining(r.expiryDate) <= 60).length;
 
   return (
     <section className="space-y-8">
@@ -282,7 +222,7 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
                 </button>
               </div>
               <p className="text-xs text-slate-500">
-                ตัวอย่างคำสั่งเสียง: &ldquo;จองคิว&rdquo;, &ldquo;ผู้ช่วย AI&rdquo;, &ldquo;ศูนย์ดำรงธรรม&rdquo;, &ldquo;แจ้งเตือน&rdquo;
+                ตัวอย่างคำสั่งเสียง: &ldquo;จองคิว&rdquo;, &ldquo;ผู้ช่วย AI&rdquo;, &ldquo;ศูนย์ดำรงธรรม&rdquo;, &ldquo;หน่วยเคลื่อนที่&rdquo;
               </p>
             </div>
           </div>
@@ -298,6 +238,28 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
             <p className="text-sm text-slate-500 mt-1">
               จัดส่งชุดถ่ายบัตรประจำตัวประชาชนและงานทะเบียนเคลื่อนที่ให้บริการถึงบ้านโดยไม่มีค่าใช้จ่ายเพิ่ม
             </p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <FileText className="w-5 h-5 text-blue-900 shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm font-semibold text-slate-900">
+                  แบบรับคำร้องขอทำบัตรนอกสถานที่ (กรณีผู้ป่วยติดเตียง คนชรา และผู้พิการ)
+                </p>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  เอกสาร PDF 2 หน้า (แบบคำร้อง และใบแนบภาพถ่ายผู้ป่วย / ผังแผนที่บ้าน)
+                </p>
+              </div>
+            </div>
+            <a
+              href="/assets/aistudio/__________________________________________80fa43a7.pdf"
+              download="แบบฟอร์มถ่ายบัตรประจำตัวประชาชนเคลื่อนที่.pdf"
+              className="px-4 py-2.5 rounded-xl bg-blue-900 text-white hover:bg-blue-800 text-xs font-semibold inline-flex items-center justify-center gap-2 shrink-0 transition-colors"
+            >
+              <Download className="w-4 h-4" />
+              <span>ดาวน์โหลดแบบฟอร์ม PDF</span>
+            </a>
           </div>
 
           <form onSubmit={handleBookMobileUnit} className="space-y-4">
@@ -352,7 +314,7 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
                 </label>
                 <ThaiDateField
                   required
-                  min={new Date().toISOString().slice(0, 10)}
+                  min={getLocalIsoDate(0)}
                   value={preferredDate}
                   onChange={setPreferredDate}
                 />
@@ -434,189 +396,6 @@ export const RemindersAndAccessibility: React.FC<RemindersAndAccessibilityProps>
                   </span>
                 </div>
               ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Part 2: 60-Day Expiry Smart Reminder */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        <form
-          onSubmit={handleAddReminder}
-          className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4"
-        >
-          <div className="border-b border-slate-100 pb-3">
-            <h3 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
-              <BellRing className="w-5 h-5 text-blue-900" />
-              ระบบแจ้งเตือนวันหมดอายุล่วงหน้า 60 วัน
-            </h3>
-            <p className="text-xs text-slate-500 mt-1">
-              บันทึกวันหมดอายุบัตรประชาชน ใบอนุญาตปืน หรือใบอนุญาตประกอบกิจการ เพื่อเตือนก่อนครบกำหนด 60 วัน
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-slate-800 mb-1.5">ประเภทเอกสาร</label>
-            <select
-              value={docType}
-              onChange={(e) => setDocType(e.target.value as ReminderRecord['docType'])}
-              className="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-sm"
-            >
-              <option value="national_id">บัตรประจำตัวประชาชน</option>
-              <option value="firearm_license">ใบอนุญาตอาวุธปืน (ป.4)</option>
-              <option value="business_license">ใบอนุญาตประกอบกิจการ (โรงแรม/สถานบริการ/ค้าของเก่า)</option>
-              <option value="other_permit">เอกสารสำคัญอื่น ๆ</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-slate-800 mb-1.5">
-              ชื่อเรียกเอกสาร
-            </label>
-            <input
-              type="text"
-              value={remTitle}
-              onChange={(e) => setRemTitle(e.target.value)}
-              placeholder={`เช่น ${DOC_TYPE_LABEL[docType]} ของฉัน`}
-              className="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-sm"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-sm font-medium text-slate-800 mb-1.5">
-                วันหมดอายุ
-              </label>
-              <ThaiDateField
-                required
-                value={expiryDate}
-                onChange={setExpiryDate}
-                className="py-2"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-800 mb-1.5">
-                เลขที่อ้างอิง (ถ้ามี)
-              </label>
-              <input
-                type="text"
-                value={remRefNo}
-                onChange={(e) => setRemRefNo(e.target.value)}
-                placeholder="เช่น ป.4-123/67"
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            className="w-full py-2.5 px-4 bg-blue-900 text-white text-sm font-medium rounded-xl hover:bg-blue-800 cursor-pointer"
-          >
-            {user ? 'บันทึกวันหมดอายุเข้าสู่ Smart Reminder' : 'เข้าสู่ระบบ Google เพื่อบันทึกแจ้งเตือน'}
-          </button>
-        </form>
-
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div>
-              <h3 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
-                <CalendarClock className="w-5 h-5 text-blue-900" />
-                รายการแจ้งเตือนเอกสารของคุณ
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                เอกสารที่เหลืออายุไม่เกิน 60 วันจะขึ้นแจ้งเตือนให้จองคิวต่ออายุทันที
-              </p>
-            </div>
-            {expiringSoonCount > 0 && (
-              <span className="text-xs font-semibold text-amber-800 tabular-nums">
-                ใกล้หมดอายุ {expiringSoonCount} รายการ
-              </span>
-            )}
-          </div>
-
-          {!user ? (
-            <p className="text-sm text-slate-500 py-8 text-center">
-              กรุณาเข้าสู่ระบบด้วยบัญชี Google เพื่อดูและจัดการแจ้งเตือนวันหมดอายุเอกสาร
-            </p>
-          ) : reminders.length === 0 ? (
-            <p className="text-sm text-slate-500 py-8 text-center">
-              ยังไม่มีรายการแจ้งเตือน — เพิ่มวันหมดอายุบัตรประชาชนหรือใบอนุญาตทางซ้ายมือ
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {reminders.map((r) => {
-                const daysLeft = getDaysRemaining(r.expiryDate);
-                const isUrgent = daysLeft <= 60;
-                const isExpired = daysLeft < 0;
-                return (
-                  <div
-                    key={r.id}
-                    className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                      isExpired
-                        ? 'bg-red-50/70 border-red-200'
-                        : isUrgent
-                        ? 'bg-amber-50/70 border-amber-200'
-                        : 'bg-slate-50/50 border-slate-200'
-                    }`}
-                  >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                        <span>{DOC_TYPE_LABEL[r.docType]}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">หมดอายุ {formatIsoToDayFirst(r.expiryDate)}</span>
-                        {r.referenceNo && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono tabular-nums">{r.referenceNo}</span>
-                          </>
-                        )}
-                      </div>
-                      <h4 className="text-sm font-semibold text-slate-900">{r.title}</h4>
-                      <p
-                        className={`text-xs font-semibold tabular-nums ${
-                          isExpired
-                            ? 'text-red-700'
-                            : isUrgent
-                            ? 'text-amber-800'
-                            : 'text-emerald-700'
-                        }`}
-                      >
-                        {isExpired
-                          ? `หมดอายุแล้ว ${Math.abs(daysLeft)} วัน`
-                          : isUrgent
-                          ? `แจ้งเตือนล่วงหน้า 60 วัน: เหลืออีก ${daysLeft} วัน`
-                          : `สถานะปกติ (เหลืออีก ${daysLeft} วัน)`}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onBookRenewal(
-                            r.docType === 'national_id' ? 'registration' : 'licensing',
-                            r.docType === 'national_id'
-                              ? 'id_new_renew_lost'
-                              : 'lic_firearm_p3_p4'
-                          )
-                        }
-                        className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-900 text-white text-xs font-medium rounded-lg hover:bg-blue-800 cursor-pointer"
-                      >
-                        <span>จองคิวต่ออายุ</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteReminder(r.id)}
-                        className="p-2 text-slate-400 hover:text-red-700 cursor-pointer"
-                        aria-label="ลบแจ้งเตือน"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
             </div>
           )}
         </div>

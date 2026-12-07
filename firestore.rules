@@ -449,10 +449,17 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // 10. Home-Bound Mobile Unit Requests (Accessibility Mode)
+    // 10. Home-Bound Mobile Unit Requests (Accessibility Mode & Official Off-Site ID Form)
     function isValidMobileUnit(data) {
       return data.keys().hasAll(['userId', 'patientName', 'conditionType', 'serviceNeeded', 'subdistrict', 'address', 'phone', 'preferredDate', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'patientName', 'conditionType', 'serviceNeeded', 'subdistrict', 'address', 'phone', 'preferredDate', 'status', 'officerNote', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId', 'patientName', 'conditionType', 'serviceNeeded', 'subdistrict', 'address', 'phone', 'preferredDate',
+          'informantName', 'informantCitizenId', 'informantAddress', 'informantRelation',
+          'patientCitizenId', 'patientRegisteredAddress', 'patientPhone', 'physicalConditionDetail',
+          'stayLocationType', 'stayLocationSummary', 'doctorApprovalName', 'mover1Info', 'mover2Info',
+          'gpsLat', 'gpsLng', 'patientPhotoDataUrl', 'houseMapDataUrl',
+          'status', 'officerNote', 'createdAt', 'updatedAt'
+        ])
         && data.userId is string && isValidId(data.userId)
         && data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120
         && data.conditionType in ['bedridden', 'elderly_80plus', 'disability']
@@ -461,6 +468,23 @@ service cloud.firestore {
         && data.address is string && data.address.size() >= 1 && data.address.size() <= 300
         && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 30
         && data.preferredDate is string && data.preferredDate.size() == 10 && data.preferredDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && (!data.keys().hasAny(['informantName']) || (data.informantName is string && data.informantName.size() <= 140))
+        && (!data.keys().hasAny(['informantCitizenId']) || (data.informantCitizenId is string && data.informantCitizenId.size() <= 20))
+        && (!data.keys().hasAny(['informantAddress']) || (data.informantAddress is string && data.informantAddress.size() <= 350))
+        && (!data.keys().hasAny(['informantRelation']) || (data.informantRelation is string && data.informantRelation.size() <= 120))
+        && (!data.keys().hasAny(['patientCitizenId']) || (data.patientCitizenId is string && data.patientCitizenId.size() <= 20))
+        && (!data.keys().hasAny(['patientRegisteredAddress']) || (data.patientRegisteredAddress is string && data.patientRegisteredAddress.size() <= 350))
+        && (!data.keys().hasAny(['patientPhone']) || (data.patientPhone is string && data.patientPhone.size() <= 30))
+        && (!data.keys().hasAny(['physicalConditionDetail']) || (data.physicalConditionDetail is string && data.physicalConditionDetail.size() <= 400))
+        && (!data.keys().hasAny(['stayLocationType']) || data.stayLocationType in ['home', 'hospital'])
+        && (!data.keys().hasAny(['stayLocationSummary']) || (data.stayLocationSummary is string && data.stayLocationSummary.size() <= 400))
+        && (!data.keys().hasAny(['doctorApprovalName']) || (data.doctorApprovalName is string && data.doctorApprovalName.size() <= 160))
+        && (!data.keys().hasAny(['mover1Info']) || (data.mover1Info is string && data.mover1Info.size() <= 180))
+        && (!data.keys().hasAny(['mover2Info']) || (data.mover2Info is string && data.mover2Info.size() <= 180))
+        && (!data.keys().hasAny(['gpsLat']) || data.gpsLat is number)
+        && (!data.keys().hasAny(['gpsLng']) || data.gpsLng is number)
+        && (!data.keys().hasAny(['patientPhotoDataUrl']) || (data.patientPhotoDataUrl is string && data.patientPhotoDataUrl.size() <= 180000))
+        && (!data.keys().hasAny(['houseMapDataUrl']) || (data.houseMapDataUrl is string && data.houseMapDataUrl.size() <= 180000))
         && data.status in ['requested', 'scheduled', 'dispatched', 'completed']
         && (!data.keys().hasAny(['officerNote']) || (data.officerNote is string && data.officerNote.size() <= 500))
         && data.createdAt is timestamp
