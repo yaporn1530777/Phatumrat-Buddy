@@ -117,7 +117,7 @@ export const TRANSLATIONS = {
         office: 'สำนักงานอำเภอ',
         staff: 'ผังบุคลากร',
         reminders: 'ผู้สูงอายุ/ถึงบ้าน',
-        queueCaller: 'เรียกคิว (ผู้ดูแล)',
+        queueCaller: 'เรียกคิวบริการ',
         backoffice: 'ระบบหลังบ้าน',
       },
     },

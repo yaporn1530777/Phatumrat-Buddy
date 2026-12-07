@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import {
   User,
   createUserWithEmailAndPassword,
@@ -216,13 +216,24 @@ export default function App() {
   const isAuthorized = isAuthorizedFirebaseUser(user);
   const isSuperAdmin = isBootstrappedAdminUser(user);
   const isOfficerAccount = isSuperAdmin || currentUserProfile?.role === 'officer';
-  const effectiveOfficerPermissions: OfficerPermissionKey[] = isSuperAdmin
-    ? ALL_OFFICER_PERMISSIONS
-    : currentUserProfile?.role === 'officer'
-    ? Array.isArray(currentUserProfile.officerPermissions)
-      ? currentUserProfile.officerPermissions
-      : LEGACY_OFFICER_DEFAULT_PERMISSIONS
-    : [];
+  const hasRegistrationQueueDivision =
+    currentUserProfile?.role === 'officer' &&
+    Array.isArray(currentUserProfile.assignedDivisions) &&
+    currentUserProfile.assignedDivisions.includes('registration_queue');
+
+  const effectiveOfficerPermissions = useMemo<OfficerPermissionKey[]>(() => {
+    if (isSuperAdmin) return ALL_OFFICER_PERMISSIONS;
+    if (currentUserProfile?.role !== 'officer') return [];
+
+    const base: OfficerPermissionKey[] = Array.isArray(currentUserProfile.officerPermissions)
+      ? [...currentUserProfile.officerPermissions]
+      : [...LEGACY_OFFICER_DEFAULT_PERMISSIONS];
+
+    if (hasRegistrationQueueDivision && !base.includes('queue_caller')) {
+      base.push('queue_caller');
+    }
+    return base;
+  }, [isSuperAdmin, currentUserProfile, hasRegistrationQueueDivision]);
 
   const canAccessQueueCaller =
     isSuperAdmin || (isOfficerAccount && effectiveOfficerPermissions.includes('queue_caller'));
@@ -762,8 +773,8 @@ export default function App() {
     isSuperAdmin,
     canAccessBackOffice,
     canAccessQueueCaller,
+    effectiveOfficerPermissions,
     view,
-    currentUserProfile,
   ]);
 
   const mapFirebaseAuthError = (err: unknown, context: 'login' | 'register' | 'google'): string => {

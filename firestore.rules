@@ -57,6 +57,38 @@ service cloud.firestore {
       );
     }
 
+    function canReadQueuesAsOfficer() {
+      return isAdmin() || (
+        isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'officer'
+        && (
+          !get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['officerPermissions'])
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.officerPermissions.hasAny(['queue_caller', 'pre_verify', 'dashboard_view', 'case_management'])
+          || (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['assignedDivisions'])
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.assignedDivisions.hasAny(['registration_queue'])
+          )
+        )
+      );
+    }
+
+    function canWriteQueuesAsOfficer() {
+      return isAdmin() || (
+        isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'officer'
+        && (
+          !get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['officerPermissions'])
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.officerPermissions.hasAny(['queue_caller', 'pre_verify'])
+          || (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['assignedDivisions'])
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.assignedDivisions.hasAny(['registration_queue'])
+          )
+        )
+      );
+    }
+
     // Admins Registry (read own status only)
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
@@ -177,11 +209,11 @@ service cloud.firestore {
     match /queues/{queueId} {
       allow get: if isSignedIn() && isValidId(queueId) && (
         existing().userId == request.auth.uid
-        || hasAnyOfficerPerm(['queue_caller', 'pre_verify', 'dashboard_view', 'case_management'])
+        || canReadQueuesAsOfficer()
       );
       allow list: if isSignedIn() && (
         resource.data.userId == request.auth.uid
-        || hasAnyOfficerPerm(['queue_caller', 'pre_verify', 'dashboard_view', 'case_management'])
+        || canReadQueuesAsOfficer()
       );
       allow create: if isSignedIn() && isValidId(queueId)
         && isValidSmartQueue(incoming())
@@ -197,7 +229,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          hasAnyOfficerPerm(['queue_caller', 'pre_verify']) ||
+          canWriteQueuesAsOfficer() ||
           (
             existing().userId == request.auth.uid && (
               (existing().status in ['waiting', 'pre_checked']
@@ -229,7 +261,7 @@ service cloud.firestore {
 
     match /queue_counters/{counterKey} {
       allow get: if isSignedIn() && isValidId(counterKey);
-      allow list: if hasAnyOfficerPerm(['queue_caller', 'pre_verify', 'dashboard_view']);
+      allow list: if canReadQueuesAsOfficer();
       allow create: if isSignedIn() && isValidId(counterKey)
         && isValidQueueCounter(incoming())
         && incoming().lastSeq == 1
@@ -241,7 +273,7 @@ service cloud.firestore {
         && incoming().date == existing().date
         && incoming().updatedAt == request.time
         && (
-          hasAnyOfficerPerm(['queue_caller', 'pre_verify']) ||
+          canWriteQueuesAsOfficer() ||
           (
             incoming().lastSeq == existing().lastSeq + 1
             && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeq', 'updatedAt'])

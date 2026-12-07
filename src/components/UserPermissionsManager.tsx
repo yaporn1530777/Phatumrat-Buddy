@@ -326,19 +326,30 @@ export const UserPermissionsManager: React.FC<UserPermissionsManagerProps> = ({
       baseDivs.push(presetGroup);
     }
     setDraftDivisions(baseDivs);
-    setDraftPermissions(
-      boot
-        ? ['queue_caller', 'pre_verify', 'case_management', 'security_tips', 'dashboard_view']
-        : u.officerPermissions
-        ? [...u.officerPermissions]
-        : ['queue_caller', 'pre_verify', 'case_management']
-    );
+    const basePerms: OfficerPermissionKey[] = boot
+      ? ['queue_caller', 'pre_verify', 'case_management', 'security_tips', 'dashboard_view']
+      : u.officerPermissions
+      ? [...u.officerPermissions]
+      : ['queue_caller', 'pre_verify', 'case_management'];
+    if (
+      (presetGroup === 'registration_queue' || baseDivs.includes('registration_queue')) &&
+      !basePerms.includes('queue_caller')
+    ) {
+      basePerms.push('queue_caller');
+    }
+    setDraftPermissions(basePerms);
   };
 
   const toggleDraftDivision = (key: WorkGroupKey) => {
-    setDraftDivisions((prev) =>
-      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
-    );
+    setDraftDivisions((prev) => {
+      const exists = prev.includes(key);
+      if (!exists && key === 'registration_queue') {
+        setDraftPermissions((perms) =>
+          perms.includes('queue_caller') ? perms : [...perms, 'queue_caller']
+        );
+      }
+      return exists ? prev.filter((item) => item !== key) : [...prev, key];
+    });
   };
 
   const toggleDraftPermission = (key: OfficerPermissionKey) => {
@@ -882,8 +893,8 @@ export const UserPermissionsManager: React.FC<UserPermissionsManagerProps> = ({
         <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200/80 text-xs text-blue-950 flex items-start gap-2">
           <Lock className="w-4 h-4 text-blue-900 shrink-0 mt-0.5" />
           <p className="leading-relaxed">
-            <strong>นโยบายความปลอดภัย:</strong> ปุ่มเข้าสู่ระบบหลังบ้านและหน้าเรียกคิวในแอปหลักยังคงจำกัดเฉพาะบัญชีผู้ดูแลระบบหลัก (
-            <span className="font-mono">{BOOTSTRAPPED_ADMIN_EMAIL}</span>) ส่วนการกำหนดระดับ <em>เจ้าหน้าที่ดูแลหลัก</em> และ <em>เจ้าหน้าที่ประจำแต่ละงาน</em> ในตารางนี้ใช้บันทึกโครงสร้างการปฏิบัติงานและขอบเขตสิทธิ์ในฐานข้อมูลอย่างปลอดภัย
+            <strong>นโยบายความปลอดภัย:</strong> บัญชีที่ได้รับสิทธิ์เป็น <em>เจ้าหน้าที่ดูแลหลัก</em> หรือ <em>เจ้าหน้าที่ประจำแต่ละงาน</em> จะเห็นปุ่มเข้าสู่ <strong>ระบบหลังบ้าน</strong> และ <strong>ระบบเรียกคิว</strong> บนแอปหลักทันทีตามขอบเขตโมดูลที่กำหนด ส่วนหน้า <strong>จัดการผู้ใช้งานและกำหนดสิทธิ์</strong> ยังคงสงวนไว้เฉพาะผู้ดูแลระบบหลัก (
+            <span className="font-mono">{BOOTSTRAPPED_ADMIN_EMAIL}</span>) เท่านั้น
           </p>
         </div>
 
@@ -989,8 +1000,14 @@ export const UserPermissionsManager: React.FC<UserPermissionsManagerProps> = ({
                                 </span>
                               ))}
                             </div>
+                          ) : divisions.includes('registration_queue') ? (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 inline-block">
+                              ระบบเรียกคิว (กลุ่มงานทะเบียนฯ)
+                            </span>
                           ) : (
-                            <span className="text-slate-500">ยังไม่ได้กำหนดสิทธิ์โมดูล</span>
+                            <span className="text-amber-700 font-medium">
+                              ยังไม่ได้เลือกสิทธิ์โมดูล (ยังไม่เห็นเมนูหลังบ้าน/เรียกคิว)
+                            </span>
                           )
                         ) : (
                           <span className="text-slate-400">ใช้งานฝั่งประชาชน</span>
@@ -1270,6 +1287,13 @@ export const UserPermissionsManager: React.FC<UserPermissionsManagerProps> = ({
                             );
                           })}
                         </div>
+                        {!boot &&
+                          draftPermissions.length === 0 &&
+                          !draftDivisions.includes('registration_queue') && (
+                            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                              คำแนะนำ: กรุณาเลือกสิทธิ์อย่างน้อย 1 โมดูล (เช่น <strong>ระบบเรียกคิว</strong>) เพื่อให้บัญชีเจ้าหน้าที่มองเห็นเมนูใช้งานบนแอปได้ทันที
+                            </p>
+                          )}
                       </div>
                     </>
                   )}

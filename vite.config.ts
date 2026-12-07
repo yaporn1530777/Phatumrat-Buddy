@@ -59,6 +59,8 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//, /^\/assets\/aistudio\//],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
         },
         devOptions: {
           enabled: true,
