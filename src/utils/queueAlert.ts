@@ -185,12 +185,212 @@ export function vibrateQueueCall(): boolean {
   }
 }
 
+export type NotificationPermissionState =
+  | 'default'
+  | 'granted'
+  | 'denied'
+  | 'unsupported';
+
+export function getQueueNotificationPermission(): NotificationPermissionState {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  return window.Notification.permission;
+}
+
+export async function requestQueueNotificationPermission(): Promise<NotificationPermissionState> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  if (window.Notification.permission === 'granted') {
+    return 'granted';
+  }
+  try {
+    const result = await window.Notification.requestPermission();
+    return result;
+  } catch {
+    return window.Notification.permission;
+  }
+}
+
+export interface SystemQueueNotificationParams {
+  ticketNumber: string;
+  counterNumber?: string;
+  branchName?: string;
+  serviceName?: string;
+  lang?: 'th' | 'en';
+}
+
+/**
+ * Displays a persistent OS/lock-screen notification using the active PWA Service Worker
+ * so citizens are alerted even when the browser or app is minimized.
+ */
+export async function showSystemQueueNotification({
+  ticketNumber,
+  counterNumber,
+  branchName,
+  serviceName,
+  lang = 'th',
+}: SystemQueueNotificationParams): Promise<boolean> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return false;
+  }
+  if (window.Notification.permission !== 'granted') {
+    return false;
+  }
+
+  const counterLabel = counterNumber?.trim() || (lang === 'en' ? 'Service Counter' : 'เคาน์เตอร์บริการ');
+  const placeLabel = branchName?.trim() || (lang === 'en' ? 'Pathum Rat District' : 'ที่ว่าการอำเภอปทุมรัตต์');
+  const title =
+    lang === 'en'
+      ? `Your Queue Is Called! (${ticketNumber})`
+      : `ถึงคิวของคุณแล้ว! หมายเลข ${ticketNumber}`;
+  const body =
+    lang === 'en'
+      ? `Proceed to ${counterLabel} · ${placeLabel}${serviceName ? ` (${serviceName})` : ''}`
+      : `เชิญที่ ${counterLabel} · ${placeLabel}${serviceName ? ` (${serviceName})` : ''}`;
+
+  const swOptions: NotificationOptions & {
+    renotify?: boolean;
+    vibrate?: number[];
+  } = {
+    body,
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    tag: `phatumrat-queue-${ticketNumber}`,
+    renotify: true,
+    requireInteraction: true,
+    vibrate: [320, 140, 320, 140, 520],
+    data: { url: '/', ticketNumber },
+  };
+
+  if ('serviceWorker' in navigator) {
+    try {
+      const existingReg = await navigator.serviceWorker.getRegistration();
+      const readyReg =
+        existingReg ||
+        (await Promise.race<ServiceWorkerRegistration | null>([
+          navigator.serviceWorker.ready,
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
+        ]));
+      if (readyReg && typeof readyReg.showNotification === 'function') {
+        await readyReg.showNotification(title, swOptions);
+        return true;
+      }
+    } catch {
+      // Fallback to standard Notification API below
+    }
+  }
+
+  try {
+    const notif = new window.Notification(title, {
+      body,
+      icon: '/pwa-192x192.png',
+      tag: `phatumrat-queue-${ticketNumber}`,
+      requireInteraction: true,
+    });
+    notif.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        // Ignore focus errors inside restricted frames
+      }
+      notif.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let keepAliveOsc: OscillatorNode | null = null;
+let keepAliveGain: GainNode | null = null;
+let wakeLockSentinel: { release: () => Promise<void>; released?: boolean } | null = null;
+
+/**
+ * Keeps an ultra-low silent audio graph & optional WakeLock active while waiting for an active queue
+ * so mobile browsers keep the real-time Firestore listener alive when the app is minimized.
+ */
+export async function startBackgroundKeepAlive(): Promise<void> {
+  const ctx = getAudioContext();
+  if (ctx) {
+    try {
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      if (ctx.state === 'running' && !keepAliveOsc) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(1, ctx.currentTime);
+        gain.gain.setValueAtTime(0.00001, ctx.currentTime);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        keepAliveOsc = osc;
+        keepAliveGain = gain;
+      }
+    } catch {
+      // Ignore autoplay errors until next user gesture
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && 'wakeLock' in navigator && !wakeLockSentinel) {
+    try {
+      const wakeLockApi = (
+        navigator as unknown as {
+          wakeLock?: {
+            request: (type: 'screen') => Promise<{
+              release: () => Promise<void>;
+              released?: boolean;
+            }>;
+          };
+        }
+      ).wakeLock;
+      if (wakeLockApi) {
+        wakeLockSentinel = await wakeLockApi.request('screen');
+      }
+    } catch {
+      // WakeLock may fail when battery saver is on or document is hidden
+    }
+  }
+}
+
+export function stopBackgroundKeepAlive(): void {
+  if (keepAliveOsc) {
+    try {
+      keepAliveOsc.stop();
+      keepAliveOsc.disconnect();
+    } catch {
+      // Ignore stop errors
+    }
+    keepAliveOsc = null;
+  }
+  if (keepAliveGain) {
+    try {
+      keepAliveGain.disconnect();
+    } catch {
+      // Ignore disconnect errors
+    }
+    keepAliveGain = null;
+  }
+  if (wakeLockSentinel) {
+    const sentinel = wakeLockSentinel;
+    wakeLockSentinel = null;
+    if (!sentinel.released) {
+      void sentinel.release().catch(() => undefined);
+    }
+  }
+}
+
 export interface QueueAlertOptions {
   ticketNumber: string;
   counterNumber?: string;
   branchName?: string;
+  serviceName?: string;
   soundEnabled: boolean;
   vibrationEnabled: boolean;
+  systemNotificationEnabled?: boolean;
   lang?: 'th' | 'en';
   onSpeak?: (text: string) => void;
 }
@@ -210,9 +410,22 @@ export async function triggerQueueCallAlert({
   ticketNumber,
   counterNumber,
   branchName,
+  serviceName,
   soundEnabled,
   vibrationEnabled,
+  systemNotificationEnabled = true,
+  lang = 'th',
 }: QueueAlertOptions): Promise<void> {
+  if (systemNotificationEnabled) {
+    void showSystemQueueNotification({
+      ticketNumber,
+      counterNumber,
+      branchName,
+      serviceName,
+      lang,
+    });
+  }
+
   if (vibrationEnabled) {
     vibrateQueueCall();
   }

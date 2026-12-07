@@ -42,6 +42,7 @@ import {
   X,
   Footprints,
   Megaphone,
+  Bell,
 } from 'lucide-react';
 import {
   auth,
@@ -56,7 +57,16 @@ import {
   phoneToCitizenEmail,
 } from './firebase';
 import { DivisionId, getBranchDisplayName } from './data/amphoeCatalog';
-import { triggerQueueCallAlert, unlockQueueAudio } from './utils/queueAlert';
+import {
+  getQueueNotificationPermission,
+  NotificationPermissionState,
+  requestQueueNotificationPermission,
+  startBackgroundKeepAlive,
+  stopBackgroundKeepAlive,
+  triggerQueueCallAlert,
+  unlockQueueAudio,
+} from './utils/queueAlert';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import {
   CounterFeedbackRecord,
   DamrongdhamaRecord,
@@ -167,10 +177,24 @@ export default function App() {
       return true;
     }
   });
+  const [queueBackgroundNotifyEnabled, setQueueBackgroundNotifyEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('phatumrat_queue_notif');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [notifPermission, setNotifPermission] = useState<NotificationPermissionState>(() =>
+    getQueueNotificationPermission()
+  );
   const [calledAlertQueue, setCalledAlertQueue] = useState<SmartQueueRecord | null>(null);
   const prevQueueSigRef = useRef<Record<string, string>>({});
   const queuesInitializedRef = useRef(false);
   const alertedCallKeysRef = useRef<Set<string>>(new Set());
+  const baseDocTitleRef = useRef<string>(
+    typeof document !== 'undefined' ? document.title : 'Phatumrat Buddy'
+  );
 
   const isAuthorized = isAuthorizedFirebaseUser(user);
   const isAdmin = isBootstrappedAdminUser(user);
@@ -255,6 +279,30 @@ export default function App() {
       // Ignore storage failures
     }
   }, [queueVibrationEnabled]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('phatumrat_queue_notif', String(queueBackgroundNotifyEnabled));
+    } catch {
+      // Ignore storage failures
+    }
+  }, [queueBackgroundNotifyEnabled]);
+
+  // Keep Notification permission & document title synced when switching back to the app
+  useEffect(() => {
+    const syncVisibilityAndPermission = () => {
+      setNotifPermission(getQueueNotificationPermission());
+      if (!document.hidden) {
+        document.title = baseDocTitleRef.current;
+      }
+    };
+    window.addEventListener('focus', syncVisibilityAndPermission);
+    document.addEventListener('visibilitychange', syncVisibilityAndPermission);
+    return () => {
+      window.removeEventListener('focus', syncVisibilityAndPermission);
+      document.removeEventListener('visibilitychange', syncVisibilityAndPermission);
+    };
+  }, []);
 
   // Unlock Web Audio on first user interaction so background Firestore queue calls can chime
   useEffect(() => {
@@ -483,8 +531,11 @@ export default function App() {
         ticketNumber: newlyCalled.ticketNumber,
         counterNumber: newlyCalled.counterNumber,
         branchName,
+        serviceName: newlyCalled.serviceName,
         soundEnabled: queueSoundEnabled,
         vibrationEnabled: queueVibrationEnabled,
+        systemNotificationEnabled:
+          queueBackgroundNotifyEnabled && notifPermission === 'granted',
         lang,
         onSpeak: speakText,
       });
@@ -497,9 +548,41 @@ export default function App() {
     reviewingPdpa,
     queueSoundEnabled,
     queueVibrationEnabled,
+    queueBackgroundNotifyEnabled,
+    notifPermission,
     lang,
     speakText,
   ]);
+
+  // Flash browser tab title while queue is called and user has minimized/switched tabs
+  useEffect(() => {
+    if (!calledAlertQueue) {
+      document.title = baseDocTitleRef.current;
+      return;
+    }
+
+    const alertTitle = `ถึงคิว ${calledAlertQueue.ticketNumber} · ${
+      calledAlertQueue.counterNumber || 'เคาน์เตอร์บริการ'
+    }`;
+    let showAlert = true;
+    if (document.hidden) {
+      document.title = alertTitle;
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (document.hidden) {
+        document.title = showAlert ? alertTitle : baseDocTitleRef.current;
+        showAlert = !showAlert;
+      } else {
+        document.title = baseDocTitleRef.current;
+      }
+    }, 1200);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.title = baseDocTitleRef.current;
+    };
+  }, [calledAlertQueue]);
 
   // Attach admin-scoped listeners when user is verified bootstrapped admin and viewing officer or queue_caller
   useEffect(() => {
@@ -828,6 +911,63 @@ export default function App() {
     ['waiting', 'pre_checked', 'called', 'serving'].includes(q.status)
   );
 
+  // Keep real-time queue listener alive when minimized while citizen holds an active queue
+  useEffect(() => {
+    const shouldKeepAlive =
+      Boolean(user && isAuthorized && pdpaAccepted && activeQueue) &&
+      (queueBackgroundNotifyEnabled || queueSoundEnabled);
+
+    if (!shouldKeepAlive) {
+      stopBackgroundKeepAlive();
+      return;
+    }
+
+    void startBackgroundKeepAlive();
+    const resumeOnInteraction = () => {
+      void startBackgroundKeepAlive();
+    };
+    window.addEventListener('pointerdown', resumeOnInteraction, { passive: true });
+    document.addEventListener('visibilitychange', resumeOnInteraction);
+
+    return () => {
+      window.removeEventListener('pointerdown', resumeOnInteraction);
+      document.removeEventListener('visibilitychange', resumeOnInteraction);
+      stopBackgroundKeepAlive();
+    };
+  }, [
+    user,
+    isAuthorized,
+    pdpaAccepted,
+    activeQueue,
+    queueBackgroundNotifyEnabled,
+    queueSoundEnabled,
+  ]);
+
+  const handleToggleBackgroundNotify = useCallback(async () => {
+    void unlockQueueAudio();
+    const currentPerm = getQueueNotificationPermission();
+    setNotifPermission(currentPerm);
+
+    if (currentPerm === 'unsupported') {
+      setQueueBackgroundNotifyEnabled(false);
+      return;
+    }
+
+    if (!queueBackgroundNotifyEnabled || currentPerm !== 'granted') {
+      const nextPerm = await requestQueueNotificationPermission();
+      setNotifPermission(nextPerm);
+      if (nextPerm === 'granted') {
+        setQueueBackgroundNotifyEnabled(true);
+        void startBackgroundKeepAlive();
+      } else {
+        setQueueBackgroundNotifyEnabled(false);
+      }
+      return;
+    }
+
+    setQueueBackgroundNotifyEnabled(false);
+  }, [queueBackgroundNotifyEnabled]);
+
   const handleAcceptPdpa = () => {
     setPdpaAccepted(true);
     setReviewingPdpa(false);
@@ -1005,6 +1145,7 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <PWAInstallButton lang={lang} />
             <LanguageSwitcher lang={lang} onChange={setLang} compact />
 
             <button
@@ -1113,6 +1254,18 @@ export default function App() {
                 >
                   <Volume2 className="w-3.5 h-3.5" />
                   <span>{lang === 'en' ? 'Replay Call' : 'ฟังเสียงเรียก'}</span>
+                </button>
+              )}
+              {notifPermission === 'default' && (
+                <button
+                  type="button"
+                  onClick={() => void handleToggleBackgroundNotify()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-blue-900 border border-blue-200 text-xs font-semibold rounded-lg hover:bg-blue-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === 'en' ? 'Notify When Minimized' : 'เปิดแจ้งเตือนเมื่อพับแอป'}
+                  </span>
                 </button>
               )}
               {view !== 'queue' && (
@@ -1322,23 +1475,37 @@ export default function App() {
             onSpeakText={speakText}
             soundEnabled={queueSoundEnabled}
             vibrationEnabled={queueVibrationEnabled}
+            backgroundNotifyEnabled={queueBackgroundNotifyEnabled && notifPermission === 'granted'}
+            notifPermission={notifPermission}
             onToggleSound={() => {
               void unlockQueueAudio();
               setQueueSoundEnabled((prev) => !prev);
             }}
             onToggleVibration={() => setQueueVibrationEnabled((prev) => !prev)}
-            onTestAlert={(targetQueue) => {
+            onToggleBackgroundNotify={() => void handleToggleBackgroundNotify()}
+            onTestAlert={async (targetQueue) => {
               const target = targetQueue || activeQueue;
               const branchName = target
                 ? getBranchDisplayName(target.branch, target.divisionId)
                 : 'สำนักทะเบียนอำเภอปทุมรัตต์';
               void unlockQueueAudio();
+              let perm = getQueueNotificationPermission();
+              if (perm === 'default') {
+                perm = await requestQueueNotificationPermission();
+                setNotifPermission(perm);
+                if (perm === 'granted') {
+                  setQueueBackgroundNotifyEnabled(true);
+                }
+              }
               void triggerQueueCallAlert({
                 ticketNumber: target?.ticketNumber || '1-001',
                 counterNumber: target?.counterNumber || 'ช่องหมายเลข 1',
                 branchName,
+                serviceName: target?.serviceName || 'ทดสอบแจ้งเตือนเรียกคิว',
                 soundEnabled: true,
                 vibrationEnabled: true,
+                systemNotificationEnabled:
+                  perm === 'granted' && queueBackgroundNotifyEnabled,
                 lang,
                 onSpeak: speakText,
               });

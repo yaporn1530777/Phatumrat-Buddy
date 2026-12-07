@@ -9,6 +9,8 @@ import {
   VolumeX,
   Vibrate,
   BellRing,
+  Bell,
+  BellOff,
   XCircle,
   Ticket,
   Scale,
@@ -39,6 +41,7 @@ import { ThaiDateField, formatIsoToDayFirst } from './ThaiDateField';
 import {
   formatCounterForThaiSpeech,
   formatTicketNumberForThaiSpeech,
+  NotificationPermissionState,
 } from '../utils/queueAlert';
 
 export type QueueBookingMode = 'online' | 'walkin';
@@ -53,9 +56,12 @@ interface SmartQueueModuleProps {
   onSpeakText?: (text: string) => void;
   soundEnabled?: boolean;
   vibrationEnabled?: boolean;
+  backgroundNotifyEnabled?: boolean;
+  notifPermission?: NotificationPermissionState;
   onToggleSound?: () => void;
   onToggleVibration?: () => void;
-  onTestAlert?: (targetQueue?: SmartQueueRecord) => void;
+  onToggleBackgroundNotify?: () => void;
+  onTestAlert?: (targetQueue?: SmartQueueRecord) => void | Promise<void>;
 }
 
 function getTodayLocalIso(): string {
@@ -120,8 +126,11 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
   onSpeakText,
   soundEnabled = true,
   vibrationEnabled = true,
+  backgroundNotifyEnabled = false,
+  notifPermission = 'default',
   onToggleSound,
   onToggleVibration,
+  onToggleBackgroundNotify,
   onTestAlert,
 }) => {
   const [queueMode, setQueueMode] = useState<QueueBookingMode>(() => preselectedMode || 'online');
@@ -971,53 +980,106 @@ export const SmartQueueModule: React.FC<SmartQueueModuleProps> = ({
               </span>
             </div>
 
-            {/* Sound & Vibration Alert Controls */}
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {onToggleSound && (
+            {/* Sound, Vibration & Background OS Notification Controls */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {onToggleSound && (
+                    <button
+                      type="button"
+                      onClick={onToggleSound}
+                      aria-pressed={soundEnabled}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                        soundEnabled
+                          ? 'bg-blue-900 text-white border-blue-900'
+                          : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {soundEnabled ? (
+                        <Volume2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <VolumeX className="w-3.5 h-3.5" />
+                      )}
+                      <span>เสียงเรียกคิว: {soundEnabled ? 'เปิด' : 'ปิด'}</span>
+                    </button>
+                  )}
+                  {onToggleVibration && (
+                    <button
+                      type="button"
+                      onClick={onToggleVibration}
+                      aria-pressed={vibrationEnabled}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                        vibrationEnabled
+                          ? 'bg-blue-900 text-white border-blue-900'
+                          : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Vibrate className="w-3.5 h-3.5" />
+                      <span>ระบบสั่น: {vibrationEnabled ? 'เปิด' : 'ปิด'}</span>
+                    </button>
+                  )}
+                  {onToggleBackgroundNotify && (
+                    <button
+                      type="button"
+                      onClick={onToggleBackgroundNotify}
+                      aria-pressed={backgroundNotifyEnabled}
+                      disabled={notifPermission === 'unsupported'}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                        backgroundNotifyEnabled && notifPermission === 'granted'
+                          ? 'bg-emerald-700 text-white border-emerald-700'
+                          : notifPermission === 'denied'
+                          ? 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {backgroundNotifyEnabled && notifPermission === 'granted' ? (
+                        <Bell className="w-3.5 h-3.5" />
+                      ) : (
+                        <BellOff className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        แจ้งเตือนเมื่อพับแอป:{' '}
+                        {notifPermission === 'denied'
+                          ? 'ถูกบล็อก'
+                          : notifPermission === 'unsupported'
+                          ? 'ไม่รองรับ'
+                          : backgroundNotifyEnabled && notifPermission === 'granted'
+                          ? 'เปิด'
+                          : 'ปิด'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+                {onTestAlert && (
                   <button
                     type="button"
-                    onClick={onToggleSound}
-                    aria-pressed={soundEnabled}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
-                      soundEnabled
-                        ? 'bg-blue-900 text-white border-blue-900'
-                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
-                    }`}
+                    onClick={() => void onTestAlert()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200 transition-colors whitespace-nowrap cursor-pointer"
                   >
-                    {soundEnabled ? (
-                      <Volume2 className="w-3.5 h-3.5" />
-                    ) : (
-                      <VolumeX className="w-3.5 h-3.5" />
-                    )}
-                    <span>เสียงเรียกคิว: {soundEnabled ? 'เปิด' : 'ปิด'}</span>
-                  </button>
-                )}
-                {onToggleVibration && (
-                  <button
-                    type="button"
-                    onClick={onToggleVibration}
-                    aria-pressed={vibrationEnabled}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
-                      vibrationEnabled
-                        ? 'bg-blue-900 text-white border-blue-900'
-                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Vibrate className="w-3.5 h-3.5" />
-                    <span>ระบบสั่น: {vibrationEnabled ? 'เปิด' : 'ปิด'}</span>
+                    <BellRing className="w-3.5 h-3.5" />
+                    <span>ทดสอบแจ้งเตือน</span>
                   </button>
                 )}
               </div>
-              {onTestAlert && (
-                <button
-                  type="button"
-                  onClick={() => onTestAlert()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200 transition-colors whitespace-nowrap cursor-pointer"
+
+              {onToggleBackgroundNotify && (
+                <p
+                  className={`text-[11px] leading-relaxed ${
+                    notifPermission === 'denied'
+                      ? 'text-rose-700'
+                      : backgroundNotifyEnabled && notifPermission === 'granted'
+                      ? 'text-emerald-800'
+                      : 'text-slate-600'
+                  }`}
                 >
-                  <BellRing className="w-3.5 h-3.5" />
-                  <span>ทดสอบเสียง/สั่น</span>
-                </button>
+                  {notifPermission === 'denied'
+                    ? 'เบราว์เซอร์ปิดกั้นการแจ้งเตือนอยู่ กรุณาเปิดสิทธิ์ Notifications ในการตั้งค่าเว็บไซต์/เบราว์เซอร์ เพื่อให้เด้งแจ้งเตือนขณะพับแอป'
+                    : notifPermission === 'unsupported'
+                    ? 'อุปกรณ์/เบราว์เซอร์นี้ไม่รองรับการแจ้งเตือนนอกแอป (แนะนำติดตั้งลงหน้าจอโฮม หรือเปิดหน้านี้ค้างไว้ขณะรอคิว)'
+                    : backgroundNotifyEnabled && notifPermission === 'granted'
+                    ? 'พร้อมส่งการแจ้งเตือนขึ้นหน้าจอล็อก/แถบสถานะแม้พับแอปหรือสลับไปแอปอื่น (อย่าปัดปิดแอปทิ้งจาก Recent Apps)'
+                    : 'กดเปิด "แจ้งเตือนเมื่อพับแอป" เพื่อรับแจ้งเตือนเด้งขึ้นหน้าจอมือถือแม้พับหน้าจอ'}
+                </p>
               )}
             </div>
 
