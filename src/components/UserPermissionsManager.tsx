@@ -132,6 +132,11 @@ export const PERMISSION_DEFINITIONS: Array<{
     label: 'ดู Dashboard สถิติ',
     detail: 'เข้าดูสรุปสถิติ ปริมาณงาน และผลประเมินความพึงพอใจ',
   },
+  {
+    key: 'news_management',
+    label: 'จัดการข่าวประชาสัมพันธ์',
+    detail: 'เขียน แก้ไข ปักหมุด และเผยแพร่ข่าวประชาสัมพันธ์ขึ้นหน้าหลัก',
+  },
 ];
 
 const QUICK_POSITION_SUGGESTIONS = [
@@ -327,7 +332,14 @@ export const UserPermissionsManager: React.FC<UserPermissionsManagerProps> = ({
     }
     setDraftDivisions(baseDivs);
     const basePerms: OfficerPermissionKey[] = boot
-      ? ['queue_caller', 'pre_verify', 'case_management', 'security_tips', 'dashboard_view']
+      ? [
+          'queue_caller',
+          'pre_verify',
+          'case_management',
+          'security_tips',
+          'dashboard_view',
+          'news_management',
+        ]
       : u.officerPermissions
       ? [...u.officerPermissions]
       : ['queue_caller', 'pre_verify', 'case_management'];
@@ -336,6 +348,12 @@ export const UserPermissionsManager: React.FC<UserPermissionsManagerProps> = ({
       !basePerms.includes('queue_caller')
     ) {
       basePerms.push('queue_caller');
+    }
+    if (
+      (presetGroup === 'district_office' || baseDivs.includes('district_office')) &&
+      !basePerms.includes('news_management')
+    ) {
+      basePerms.push('news_management');
     }
     setDraftPermissions(basePerms);
   };
@@ -346,6 +364,11 @@ export const UserPermissionsManager: React.FC<UserPermissionsManagerProps> = ({
       if (!exists && key === 'registration_queue') {
         setDraftPermissions((perms) =>
           perms.includes('queue_caller') ? perms : [...perms, 'queue_caller']
+        );
+      }
+      if (!exists && key === 'district_office') {
+        setDraftPermissions((perms) =>
+          perms.includes('news_management') ? perms : [...perms, 'news_management']
         );
       }
       return exists ? prev.filter((item) => item !== key) : [...prev, key];
@@ -378,9 +401,16 @@ export const UserPermissionsManager: React.FC<UserPermissionsManagerProps> = ({
         payload.assignedDivisions = draftDivisions.slice(0, 6);
         payload.officerPermissions = (
           boot
-            ? ['queue_caller', 'pre_verify', 'case_management', 'security_tips', 'dashboard_view']
+            ? [
+                'queue_caller',
+                'pre_verify',
+                'case_management',
+                'security_tips',
+                'dashboard_view',
+                'news_management',
+              ]
             : draftPermissions
-        ).slice(0, 5);
+        ).slice(0, 6);
         payload.officerPosition = cleanPosition || deleteField();
       } else {
         payload.officerTier = deleteField();
@@ -1000,10 +1030,20 @@ export const UserPermissionsManager: React.FC<UserPermissionsManagerProps> = ({
                                 </span>
                               ))}
                             </div>
-                          ) : divisions.includes('registration_queue') ? (
-                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 inline-block">
-                              ระบบเรียกคิว (กลุ่มงานทะเบียนฯ)
-                            </span>
+                          ) : divisions.includes('registration_queue') ||
+                            divisions.includes('district_office') ? (
+                            <div className="flex flex-wrap gap-1">
+                              {divisions.includes('registration_queue') && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 inline-block">
+                                  ระบบเรียกคิว (กลุ่มงานทะเบียนฯ)
+                                </span>
+                              )}
+                              {divisions.includes('district_office') && (
+                                <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[11px] text-sky-900 inline-block">
+                                  จัดการข่าวประชาสัมพันธ์ (สำนักงานอำเภอ)
+                                </span>
+                              )}
+                            </div>
                           ) : (
                             <span className="text-amber-700 font-medium">
                               ยังไม่ได้เลือกสิทธิ์โมดูล (ยังไม่เห็นเมนูหลังบ้าน/เรียกคิว)
@@ -1289,9 +1329,10 @@ export const UserPermissionsManager: React.FC<UserPermissionsManagerProps> = ({
                         </div>
                         {!boot &&
                           draftPermissions.length === 0 &&
-                          !draftDivisions.includes('registration_queue') && (
+                          !draftDivisions.includes('registration_queue') &&
+                          !draftDivisions.includes('district_office') && (
                             <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                              คำแนะนำ: กรุณาเลือกสิทธิ์อย่างน้อย 1 โมดูล (เช่น <strong>ระบบเรียกคิว</strong>) เพื่อให้บัญชีเจ้าหน้าที่มองเห็นเมนูใช้งานบนแอปได้ทันที
+                              คำแนะนำ: กรุณาเลือกสิทธิ์อย่างน้อย 1 โมดูล (เช่น <strong>ระบบเรียกคิว</strong> หรือ <strong>จัดการข่าวประชาสัมพันธ์</strong>) เพื่อให้บัญชีเจ้าหน้าที่มองเห็นเมนูใช้งานบนแอปได้ทันที
                             </p>
                           )}
                       </div>

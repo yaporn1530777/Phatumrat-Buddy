@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   MapPin,
   Megaphone,
+  Newspaper,
 } from 'lucide-react';
 import {
   db,
@@ -25,6 +26,7 @@ import {
   CounterFeedbackRecord,
   DamrongdhamaRecord,
   DisasterReportRecord,
+  DistrictAnnouncementRecord,
   MobileUnitRecord,
   OfficeRequestRecord,
   OfficerPermissionKey,
@@ -36,6 +38,7 @@ import {
 } from '../types';
 import { formatIsoToDayFirst } from './ThaiDateField';
 import { OfficerDashboard } from './OfficerDashboard';
+import { NewsAnnouncementsManager } from './NewsAnnouncementsManager';
 import {
   PERMISSION_DEFINITIONS,
   UserPermissionsManager,
@@ -52,6 +55,7 @@ interface OfficerConsoleProps {
   officeRequests: OfficeRequestRecord[];
   statusRequests: StatusRequestRecord[];
   feedbackList: CounterFeedbackRecord[];
+  announcements: DistrictAnnouncementRecord[];
   usersList: UserProfileRecord[];
   currentUserUid: string;
   currentUserEmail: string;
@@ -62,7 +66,7 @@ interface OfficerConsoleProps {
   onOpenQueueCaller?: () => void;
 }
 
-type AdminTab = 'overview' | 'queues' | 'cases' | 'tips' | 'feedback' | 'users';
+type AdminTab = 'overview' | 'queues' | 'cases' | 'news' | 'tips' | 'feedback' | 'users';
 type CaseSourceFilter =
   | 'all'
   | 'permits'
@@ -169,6 +173,7 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
   officeRequests,
   statusRequests,
   feedbackList,
+  announcements,
   usersList,
   currentUserUid,
   currentUserEmail,
@@ -188,6 +193,10 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
   const canCallQueue = isSuperAdmin || permSet.has('queue_caller');
   const canPreVerify = isSuperAdmin || permSet.has('pre_verify');
   const canCases = isSuperAdmin || permSet.has('case_management');
+  const canNews =
+    isSuperAdmin ||
+    permSet.has('news_management') ||
+    (currentUserProfile?.assignedDivisions || []).includes('district_office');
   const canTips = isSuperAdmin || permSet.has('security_tips');
   const canFeedback = isSuperAdmin || permSet.has('dashboard_view');
   const canUsers = isSuperAdmin;
@@ -199,6 +208,8 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
       ? 'queues'
       : canCases
       ? 'cases'
+      : canNews
+      ? 'news'
       : canTips
       ? 'tips'
       : canFeedback
@@ -311,6 +322,9 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
     if (canCases) {
       items.push({ id: 'cases', label: `คำขอ 5 กลุ่มงาน (${totalCasesCount})`, icon: Layers });
     }
+    if (canNews) {
+      items.push({ id: 'news', label: `ข่าวประชาสัมพันธ์ (${announcements.length})`, icon: Newspaper });
+    }
     if (canTips) {
       items.push({ id: 'tips', label: `เบาะแส (${securityTips.length})`, icon: AlertCircle });
     }
@@ -325,11 +339,13 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
     canOverview,
     canQueues,
     canCases,
+    canNews,
     canTips,
     canFeedback,
     canUsers,
     queues.length,
     totalCasesCount,
+    announcements.length,
     securityTips.length,
     feedbackList.length,
     usersList.length,
@@ -624,6 +640,22 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
                   {pendingCasesCount}
                   <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
                     / {totalCasesCount}
+                  </span>
+                </p>
+              </button>
+            )}
+
+            {canNews && (
+              <button
+                type="button"
+                onClick={() => setTab('news')}
+                className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 transition-colors cursor-pointer"
+              >
+                <p className="text-xs text-slate-500">ข่าวประชาสัมพันธ์</p>
+                <p className="font-mono text-2xl font-bold text-cyan-800 tabular-nums mt-1">
+                  {announcements.filter((a) => a.status === 'published').length}
+                  <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">
+                    / {announcements.length}
                   </span>
                 </p>
               </button>
@@ -1513,6 +1545,20 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB 5.5: District News & Public Announcements */}
+      {tab === 'news' && canNews && (
+        <NewsAnnouncementsManager
+          announcements={announcements}
+          searchQuery={searchTerm}
+          currentUserUid={currentUserUid}
+          currentUserName={currentUserProfile?.displayName || currentUserEmail || 'เจ้าหน้าที่อำเภอ'}
+          updatingId={updatingId}
+          setUpdatingId={setUpdatingId}
+          onSuccess={showSuccess}
+          onError={(msg) => setErrorMessage(msg)}
+        />
       )}
 
       {/* TAB 6: User Directory, Duty Roster & Role Permissions */}

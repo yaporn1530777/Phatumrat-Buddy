@@ -43,6 +43,8 @@ import {
   Footprints,
   Megaphone,
   Bell,
+  Newspaper,
+  Pin,
 } from 'lucide-react';
 import {
   auth,
@@ -71,6 +73,7 @@ import {
   CounterFeedbackRecord,
   DamrongdhamaRecord,
   DisasterReportRecord,
+  DistrictAnnouncementRecord,
   MobileUnitRecord,
   OfficeRequestRecord,
   OfficerPermissionKey,
@@ -87,6 +90,8 @@ import { SmartAssistantModule } from './components/SmartAssistantModule';
 import { RemindersAndAccessibility } from './components/RemindersAndAccessibility';
 import { OfficerConsole } from './components/OfficerConsole';
 import { QueueCallerConsole } from './components/QueueCallerConsole';
+import { DistrictNewsView } from './components/DistrictNewsView';
+import { ANNOUNCEMENT_CATEGORY_META } from './components/NewsAnnouncementsManager';
 import {
   CitizenLoginDetails,
   LoginScreen,
@@ -108,6 +113,7 @@ type AppView =
   | 'divisions'
   | 'assistant'
   | 'reminders'
+  | 'news'
   | 'officer'
   | 'queue_caller';
 
@@ -117,6 +123,7 @@ const ALL_OFFICER_PERMISSIONS: OfficerPermissionKey[] = [
   'case_management',
   'security_tips',
   'dashboard_view',
+  'news_management',
 ];
 
 const LEGACY_OFFICER_DEFAULT_PERMISSIONS: OfficerPermissionKey[] = [
@@ -124,6 +131,7 @@ const LEGACY_OFFICER_DEFAULT_PERMISSIONS: OfficerPermissionKey[] = [
   'pre_verify',
   'case_management',
   'dashboard_view',
+  'news_management',
 ];
 
 function sortByCreatedDesc<T extends { createdAt?: { toMillis?: () => number } }>(items: T[]): T[] {
@@ -132,6 +140,38 @@ function sortByCreatedDesc<T extends { createdAt?: { toMillis?: () => number } }
     const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
     return tb - ta;
   });
+}
+
+function sortAnnouncements(items: DistrictAnnouncementRecord[]): DistrictAnnouncementRecord[] {
+  return [...items].sort((a, b) => {
+    if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+    if (a.publishedDate !== b.publishedDate) {
+      return b.publishedDate.localeCompare(a.publishedDate);
+    }
+    const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+    const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+    return tb - ta;
+  });
+}
+
+const PDPA_STORAGE_PREFIX = 'phatumrat_pdpa_accepted_v1:';
+
+function readSavedPdpaAccepted(uid: string | null): boolean {
+  if (!uid) return false;
+  try {
+    return window.localStorage.getItem(`${PDPA_STORAGE_PREFIX}${uid}`) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function savePdpaAccepted(uid: string | null): void {
+  if (!uid) return;
+  try {
+    window.localStorage.setItem(`${PDPA_STORAGE_PREFIX}${uid}`, 'true');
+  } catch {
+    // Ignore storage failures in restricted contexts
+  }
 }
 
 export default function App() {
@@ -175,6 +215,11 @@ export default function App() {
   const [allFeedback, setAllFeedback] = useState<CounterFeedbackRecord[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfileRecord[]>([]);
   const [securityTips, setSecurityTips] = useState<SecurityTipRecord[]>([]);
+  const [publishedAnnouncements, setPublishedAnnouncements] = useState<
+    DistrictAnnouncementRecord[]
+  >([]);
+  const [allAnnouncements, setAllAnnouncements] = useState<DistrictAnnouncementRecord[]>([]);
+  const [selectedNewsId, setSelectedNewsId] = useState<string | null>(null);
   const [currentUserProfile, setCurrentUserProfile] = useState<UserProfileRecord | null>(null);
 
   // Real-time queue call sound & vibration alerts
@@ -220,6 +265,10 @@ export default function App() {
     currentUserProfile?.role === 'officer' &&
     Array.isArray(currentUserProfile.assignedDivisions) &&
     currentUserProfile.assignedDivisions.includes('registration_queue');
+  const hasDistrictOfficeDivision =
+    currentUserProfile?.role === 'officer' &&
+    Array.isArray(currentUserProfile.assignedDivisions) &&
+    currentUserProfile.assignedDivisions.includes('district_office');
 
   const effectiveOfficerPermissions = useMemo<OfficerPermissionKey[]>(() => {
     if (isSuperAdmin) return ALL_OFFICER_PERMISSIONS;
@@ -232,8 +281,11 @@ export default function App() {
     if (hasRegistrationQueueDivision && !base.includes('queue_caller')) {
       base.push('queue_caller');
     }
+    if (hasDistrictOfficeDivision && !base.includes('news_management')) {
+      base.push('news_management');
+    }
     return base;
-  }, [isSuperAdmin, currentUserProfile, hasRegistrationQueueDivision]);
+  }, [isSuperAdmin, currentUserProfile, hasRegistrationQueueDivision, hasDistrictOfficeDivision]);
 
   const canAccessQueueCaller =
     isSuperAdmin || (isOfficerAccount && effectiveOfficerPermissions.includes('queue_caller'));
@@ -266,6 +318,7 @@ export default function App() {
       setAllOfficeRequests([]);
       setAllStatusRequests([]);
       setAllFeedback([]);
+      setAllAnnouncements([]);
       setAllUsers([]);
       setSecurityTips([]);
     }
@@ -376,7 +429,9 @@ export default function App() {
       const nextUid = currentUser?.uid ?? null;
       if (lastUidRef.current !== nextUid) {
         lastUidRef.current = nextUid;
-        setPdpaAccepted(false);
+        setPdpaAccepted(
+          isAuthorizedFirebaseUser(currentUser) ? readSavedPdpaAccepted(nextUid) : false
+        );
         setReviewingPdpa(false);
       }
 
@@ -490,6 +545,7 @@ export default function App() {
         setMobileUnits([]);
         setSavedChecklists([]);
         setOfficeRequests([]);
+        setPublishedAnnouncements([]);
       }
     });
 
@@ -556,6 +612,17 @@ export default function App() {
     listenUserCollection<MobileUnitRecord>('mobile_units', setMobileUnits);
     listenUserCollection<SavedChecklistRecord>('checklists', setSavedChecklists);
     listenUserCollection<OfficeRequestRecord>('office_requests', setOfficeRequests);
+
+    const newsQuery = query(collection(db, 'announcements'), where('status', '==', 'published'));
+    const newsUnsub = onSnapshot(
+      newsQuery,
+      (snap) => {
+        const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as DistrictAnnouncementRecord));
+        setPublishedAnnouncements(sortAnnouncements(items));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'announcements')
+    );
+    unsubs.push(newsUnsub);
 
     return () => {
       unsubs.forEach((u) => u());
@@ -682,6 +749,7 @@ export default function App() {
     const canReadCases =
       isSuperAdmin || permSet.has('case_management') || permSet.has('dashboard_view');
     const canReadFeedback = isSuperAdmin || permSet.has('dashboard_view');
+    const canReadNews = isSuperAdmin || permSet.has('news_management');
     const canReadTips = isSuperAdmin || permSet.has('security_tips');
     const canReadUsers = isSuperAdmin;
 
@@ -727,6 +795,12 @@ export default function App() {
         listenAdmin<CounterFeedbackRecord>('feedback', setAllFeedback);
       } else {
         setAllFeedback([]);
+      }
+
+      if (canReadNews) {
+        listenAdmin<DistrictAnnouncementRecord>('announcements', setAllAnnouncements);
+      } else {
+        setAllAnnouncements([]);
       }
 
       if (canReadTips) {
@@ -985,6 +1059,8 @@ export default function App() {
     setAllOfficeRequests([]);
     setAllStatusRequests([]);
     setAllFeedback([]);
+    setAllAnnouncements([]);
+    setPublishedAnnouncements([]);
     setAllUsers([]);
     setSecurityTips([]);
     if (user) {
@@ -1107,6 +1183,7 @@ export default function App() {
   }, [queueBackgroundNotifyEnabled]);
 
   const handleAcceptPdpa = () => {
+    savePdpaAccepted(user?.uid ?? null);
     setPdpaAccepted(true);
     setReviewingPdpa(false);
   };
@@ -1548,6 +1625,16 @@ export default function App() {
                     bgClass: 'bg-gradient-to-br from-orange-500 to-rose-600 text-white border border-orange-600/80 shadow-sm shadow-orange-900/20',
                     onClick: () => navigateTo('reminders'),
                   },
+                  {
+                    id: 'app-news',
+                    label: t.home.apps.news,
+                    icon: Newspaper,
+                    bgClass: 'bg-gradient-to-br from-cyan-600 to-blue-700 text-white border border-cyan-700/80 shadow-sm shadow-cyan-900/20',
+                    onClick: () => {
+                      setSelectedNewsId(null);
+                      navigateTo('news');
+                    },
+                  },
                   ...(canAccessQueueCaller
                     ? [
                         {
@@ -1592,6 +1679,76 @@ export default function App() {
                 })}
               </div>
             </section>
+
+            {/* Latest Published District News Feed */}
+            {publishedAnnouncements.length > 0 && (
+              <section
+                aria-label="ข่าวประชาสัมพันธ์ล่าสุด"
+                className="bg-white/95 border border-slate-200/90 shadow-2xs rounded-2xl p-4 sm:p-5 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                  <h2 className="text-sm sm:text-base font-bold text-slate-950 flex items-center gap-2">
+                    <Newspaper className="w-4 h-4 text-blue-900 shrink-0" />
+                    <span>
+                      {lang === 'en' ? 'Latest District Announcements' : 'ข่าวประชาสัมพันธ์ล่าสุด'}
+                    </span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedNewsId(null);
+                      navigateTo('news');
+                    }}
+                    className="text-xs font-semibold text-blue-900 hover:underline whitespace-nowrap cursor-pointer"
+                  >
+                    {lang === 'en'
+                      ? `View all (${publishedAnnouncements.length})`
+                      : `ดูข่าวทั้งหมด (${publishedAnnouncements.length})`}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {publishedAnnouncements.slice(0, 3).map((news) => {
+                    const catMeta = ANNOUNCEMENT_CATEGORY_META[news.category];
+                    return (
+                      <button
+                        key={news.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedNewsId(news.id);
+                          navigateTo('news');
+                        }}
+                        className={`text-left p-3 rounded-xl border transition-colors cursor-pointer flex flex-col gap-1.5 ${
+                          news.isPinned
+                            ? 'bg-amber-50/50 border-amber-300 hover:bg-amber-50'
+                            : 'bg-slate-50/60 border-slate-200 hover:bg-blue-50/50 hover:border-blue-300'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span
+                            className={`px-1.5 py-0.5 rounded border font-semibold ${catMeta.badgeClass}`}
+                          >
+                            {catMeta.label}
+                          </span>
+                          {news.isPinned && (
+                            <span className="inline-flex items-center gap-0.5 text-amber-800 font-semibold">
+                              <Pin className="w-3 h-3" />
+                              <span>ปักหมุด</span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs sm:text-sm font-semibold text-slate-900 line-clamp-2 leading-snug">
+                          {news.title}
+                        </p>
+                        <p className="text-[11px] text-slate-500 tabular-nums mt-auto">
+                          {formatIsoToDayFirst(news.publishedDate)} · {news.authorName}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             {/* Compact Mobile PDPA Link */}
             <div className="md:hidden text-center text-[11px] text-slate-500">
@@ -1695,6 +1852,14 @@ export default function App() {
           />
         )}
 
+        {view === 'news' && (
+          <DistrictNewsView
+            announcements={publishedAnnouncements}
+            initialArticleId={selectedNewsId}
+            onClearInitialArticle={() => setSelectedNewsId(null)}
+          />
+        )}
+
         {view === 'officer' && canAccessBackOffice && user && (
           <OfficerConsole
             queues={allQueues}
@@ -1706,6 +1871,7 @@ export default function App() {
             officeRequests={allOfficeRequests}
             statusRequests={allStatusRequests}
             feedbackList={allFeedback}
+            announcements={allAnnouncements}
             usersList={allUsers}
             currentUserUid={user.uid}
             currentUserEmail={user.email || ''}

@@ -89,6 +89,22 @@ service cloud.firestore {
       );
     }
 
+    function canManageAnnouncements() {
+      return isAdmin() || (
+        isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'officer'
+        && (
+          !get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['officerPermissions'])
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.officerPermissions.hasAny(['news_management'])
+          || (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['assignedDivisions'])
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.assignedDivisions.hasAny(['district_office'])
+          )
+        )
+      );
+    }
+
     // Admins Registry (read own status only)
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
@@ -117,8 +133,8 @@ service cloud.firestore {
         ))
         && (!data.keys().hasAny(['officerPermissions']) || (
           data.officerPermissions is list
-          && data.officerPermissions.size() <= 5
-          && data.officerPermissions.hasOnly(['queue_caller', 'pre_verify', 'case_management', 'security_tips', 'dashboard_view'])
+          && data.officerPermissions.size() <= 6
+          && data.officerPermissions.hasOnly(['queue_caller', 'pre_verify', 'case_management', 'security_tips', 'dashboard_view', 'news_management'])
           && (data.officerPermissions.size() == 0 || data.officerPermissions[0] is string)
         ))
         && data.accessibilityMode is bool
@@ -698,6 +714,51 @@ service cloud.firestore {
           )
         );
       allow delete: if false;
+    }
+
+    // 13. District News & Public Announcements
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['title', 'category', 'content', 'isPinned', 'status', 'publishedDate', 'authorUid', 'authorName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'category', 'summary', 'content', 'imageDataUrl', 'attachmentUrl', 'isPinned', 'status', 'publishedDate', 'authorUid', 'authorName', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 180
+        && data.category in ['general', 'service_notice', 'mobile_unit', 'event', 'urgent']
+        && (!data.keys().hasAny(['summary']) || (data.summary is string && data.summary.size() <= 300))
+        && data.content is string && data.content.size() >= 2 && data.content.size() <= 4000
+        && (!data.keys().hasAny(['imageDataUrl']) || (data.imageDataUrl is string && data.imageDataUrl.size() <= 180000))
+        && (!data.keys().hasAny(['attachmentUrl']) || (data.attachmentUrl is string && data.attachmentUrl.size() <= 500 && data.attachmentUrl.matches('^https?://.+')))
+        && data.isPinned is bool
+        && data.status in ['published', 'draft', 'archived']
+        && data.publishedDate is string && data.publishedDate.size() == 10 && data.publishedDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.authorUid is string && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn() && isValidId(announcementId) && (
+        existing().status == 'published'
+        || canManageAnnouncements()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.status == 'published'
+        || canManageAnnouncements()
+      );
+      allow create: if canManageAnnouncements() && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if canManageAnnouncements() && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'summary', 'content', 'imageDataUrl', 'attachmentUrl',
+          'isPinned', 'status', 'publishedDate', 'authorName', 'updatedAt'
+        ]);
+      allow delete: if canManageAnnouncements() && isValidId(announcementId);
     }
   }
 }

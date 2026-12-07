@@ -16,7 +16,8 @@ export type OfficerPermissionKey =
   | 'pre_verify'
   | 'case_management'
   | 'security_tips'
-  | 'dashboard_view';
+  | 'dashboard_view'
+  | 'news_management';
 
 export interface UserProfileRecord {
   uid: string;
@@ -230,4 +231,30 @@ export interface CounterFeedbackRecord {
   rating: number;
   comment?: string;
   createdAt?: Timestamp;
+}
+
+export type AnnouncementCategory =
+  | 'general'
+  | 'service_notice'
+  | 'mobile_unit'
+  | 'event'
+  | 'urgent';
+
+export type AnnouncementStatus = 'published' | 'draft' | 'archived';
+
+export interface DistrictAnnouncementRecord {
+  id: string;
+  title: string;
+  category: AnnouncementCategory;
+  summary?: string;
+  content: string;
+  imageDataUrl?: string;
+  attachmentUrl?: string;
+  isPinned: boolean;
+  status: AnnouncementStatus;
+  publishedDate: string;
+  authorUid: string;
+  authorName: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
 }
