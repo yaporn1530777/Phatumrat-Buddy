@@ -62,11 +62,14 @@ interface OfficerConsoleProps {
   isSuperAdmin?: boolean;
   currentUserProfile?: UserProfileRecord | null;
   allowedPermissions?: OfficerPermissionKey[];
+  initialTab?: AdminTab;
+  initialTabNonce?: number;
   onBackToHome: () => void;
   onOpenQueueCaller?: () => void;
 }
 
-type AdminTab = 'overview' | 'queues' | 'cases' | 'news' | 'tips' | 'feedback' | 'users';
+export type OfficerAdminTab = 'overview' | 'queues' | 'cases' | 'news' | 'tips' | 'feedback' | 'users';
+type AdminTab = OfficerAdminTab;
 type CaseSourceFilter =
   | 'all'
   | 'permits'
@@ -180,6 +183,8 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
   isSuperAdmin = false,
   currentUserProfile = null,
   allowedPermissions = [],
+  initialTab,
+  initialTabNonce = 0,
   onBackToHome,
   onOpenQueueCaller,
 }) => {
@@ -202,7 +207,16 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
   const canUsers = isSuperAdmin;
 
   const [tab, setTab] = useState<AdminTab>(() =>
-    canOverview
+    initialTab &&
+    ((initialTab === 'news' && canNews) ||
+      (initialTab === 'queues' && canQueues) ||
+      (initialTab === 'cases' && canCases) ||
+      (initialTab === 'tips' && canTips) ||
+      (initialTab === 'feedback' && canFeedback) ||
+      (initialTab === 'users' && canUsers) ||
+      (initialTab === 'overview' && canOverview))
+      ? initialTab
+      : canOverview
       ? 'overview'
       : canQueues
       ? 'queues'
@@ -216,6 +230,31 @@ export const OfficerConsole: React.FC<OfficerConsoleProps> = ({
       ? 'feedback'
       : 'users'
   );
+
+  useEffect(() => {
+    if (!initialTab || initialTabNonce <= 0) return;
+    if (
+      (initialTab === 'news' && canNews) ||
+      (initialTab === 'queues' && canQueues) ||
+      (initialTab === 'cases' && canCases) ||
+      (initialTab === 'tips' && canTips) ||
+      (initialTab === 'feedback' && canFeedback) ||
+      (initialTab === 'users' && canUsers) ||
+      (initialTab === 'overview' && canOverview)
+    ) {
+      setTab(initialTab);
+    }
+  }, [
+    initialTab,
+    initialTabNonce,
+    canOverview,
+    canQueues,
+    canCases,
+    canNews,
+    canTips,
+    canFeedback,
+    canUsers,
+  ]);
   const [searchTerm, setSearchTerm] = useState('');
   const [queueFilter, setQueueFilter] = useState<'all' | SmartQueueRecord['status']>('all');
   const [caseFilter, setCaseFilter] = useState<CaseSourceFilter>('all');

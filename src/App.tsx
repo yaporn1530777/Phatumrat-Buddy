@@ -88,7 +88,7 @@ import { QueueBookingMode, SmartQueueModule } from './components/SmartQueueModul
 import { DivisionsHub } from './components/DivisionsHub';
 import { SmartAssistantModule } from './components/SmartAssistantModule';
 import { RemindersAndAccessibility } from './components/RemindersAndAccessibility';
-import { OfficerConsole } from './components/OfficerConsole';
+import { OfficerAdminTab, OfficerConsole } from './components/OfficerConsole';
 import { QueueCallerConsole } from './components/QueueCallerConsole';
 import { DistrictNewsView } from './components/DistrictNewsView';
 import { ANNOUNCEMENT_CATEGORY_META } from './components/NewsAnnouncementsManager';
@@ -220,6 +220,8 @@ export default function App() {
   >([]);
   const [allAnnouncements, setAllAnnouncements] = useState<DistrictAnnouncementRecord[]>([]);
   const [selectedNewsId, setSelectedNewsId] = useState<string | null>(null);
+  const [officerInitialTab, setOfficerInitialTab] = useState<OfficerAdminTab | undefined>(undefined);
+  const [officerTabNonce, setOfficerTabNonce] = useState(0);
   const [currentUserProfile, setCurrentUserProfile] = useState<UserProfileRecord | null>(null);
 
   // Real-time queue call sound & vibration alerts
@@ -1680,19 +1682,32 @@ export default function App() {
               </div>
             </section>
 
-            {/* Latest Published District News Feed */}
-            {publishedAnnouncements.length > 0 && (
-              <section
-                aria-label="ข่าวประชาสัมพันธ์ล่าสุด"
-                className="bg-white/95 border border-slate-200/90 shadow-2xs rounded-2xl p-4 sm:p-5 space-y-3"
-              >
-                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                  <h2 className="text-sm sm:text-base font-bold text-slate-950 flex items-center gap-2">
-                    <Newspaper className="w-4 h-4 text-blue-900 shrink-0" />
-                    <span>
-                      {lang === 'en' ? 'Latest District Announcements' : 'ข่าวประชาสัมพันธ์ล่าสุด'}
-                    </span>
-                  </h2>
+            {/* District News & Public Announcements Section (Always visible on Home Screen) */}
+            <section
+              aria-label="ข่าวประชาสัมพันธ์"
+              className="bg-white/95 border border-slate-200/90 shadow-2xs rounded-2xl p-4 sm:p-5 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                <h2 className="text-sm sm:text-base font-bold text-slate-950 flex items-center gap-2">
+                  <Newspaper className="w-4 h-4 text-blue-900 shrink-0" />
+                  <span>
+                    {lang === 'en' ? 'District News & Announcements' : 'ข่าวประชาสัมพันธ์'}
+                  </span>
+                </h2>
+                <div className="flex items-center gap-3">
+                  {(isSuperAdmin || effectiveOfficerPermissions.includes('news_management')) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOfficerInitialTab('news');
+                        setOfficerTabNonce((n) => n + 1);
+                        navigateTo('officer');
+                      }}
+                      className="text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap cursor-pointer"
+                    >
+                      + ลงข่าวประชาสัมพันธ์
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -1703,10 +1718,37 @@ export default function App() {
                   >
                     {lang === 'en'
                       ? `View all (${publishedAnnouncements.length})`
-                      : `ดูข่าวทั้งหมด (${publishedAnnouncements.length})`}
+                      : `ดูทั้งหมด (${publishedAnnouncements.length})`}
                   </button>
                 </div>
+              </div>
 
+              {publishedAnnouncements.length === 0 ? (
+                <div className="py-5 px-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <p className="text-xs sm:text-sm font-medium text-slate-700">
+                      {lang === 'en'
+                        ? 'No published announcements at the moment.'
+                        : 'ยังไม่มีข่าวประชาสัมพันธ์ที่เผยแพร่ในขณะนี้'}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {lang === 'en'
+                        ? 'Official notices and mobile service unit schedules will appear here.'
+                        : 'ประกาศราชการ กำหนดการออกหน่วยเคลื่อนที่ และข่าวสารจากอำเภอจะแสดงที่นี่'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedNewsId(null);
+                      navigateTo('news');
+                    }}
+                    className="px-3.5 py-2 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                  >
+                    {lang === 'en' ? 'Open News Board' : 'เปิดกระดานข่าว'}
+                  </button>
+                </div>
+              ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {publishedAnnouncements.slice(0, 3).map((news) => {
                     const catMeta = ANNOUNCEMENT_CATEGORY_META[news.category];
@@ -1718,37 +1760,53 @@ export default function App() {
                           setSelectedNewsId(news.id);
                           navigateTo('news');
                         }}
-                        className={`text-left p-3 rounded-xl border transition-colors cursor-pointer flex flex-col gap-1.5 ${
+                        className={`text-left rounded-xl border transition-colors cursor-pointer overflow-hidden flex flex-col ${
                           news.isPinned
                             ? 'bg-amber-50/50 border-amber-300 hover:bg-amber-50'
                             : 'bg-slate-50/60 border-slate-200 hover:bg-blue-50/50 hover:border-blue-300'
                         }`}
                       >
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                          <span
-                            className={`px-1.5 py-0.5 rounded border font-semibold ${catMeta.badgeClass}`}
-                          >
-                            {catMeta.label}
-                          </span>
-                          {news.isPinned && (
-                            <span className="inline-flex items-center gap-0.5 text-amber-800 font-semibold">
-                              <Pin className="w-3 h-3" />
-                              <span>ปักหมุด</span>
+                        {news.imageDataUrl && (
+                          <div className="h-28 w-full bg-slate-100 border-b border-slate-200/70 overflow-hidden">
+                            <img
+                              src={news.imageDataUrl}
+                              alt={news.title}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                        )}
+                        <div className="p-3 flex-1 flex flex-col gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span
+                              className={`px-1.5 py-0.5 rounded border font-semibold ${catMeta.badgeClass}`}
+                            >
+                              {catMeta.label}
                             </span>
+                            {news.isPinned && (
+                              <span className="inline-flex items-center gap-0.5 text-amber-800 font-semibold">
+                                <Pin className="w-3 h-3" />
+                                <span>ปักหมุด</span>
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs sm:text-sm font-semibold text-slate-900 line-clamp-2 leading-snug">
+                            {news.title}
+                          </p>
+                          {(news.summary || news.content) && (
+                            <p className="text-[11px] text-slate-600 line-clamp-2 leading-relaxed">
+                              {news.summary || news.content}
+                            </p>
                           )}
+                          <p className="text-[11px] text-slate-500 tabular-nums mt-auto pt-1">
+                            {formatIsoToDayFirst(news.publishedDate)} · {news.authorName}
+                          </p>
                         </div>
-                        <p className="text-xs sm:text-sm font-semibold text-slate-900 line-clamp-2 leading-snug">
-                          {news.title}
-                        </p>
-                        <p className="text-[11px] text-slate-500 tabular-nums mt-auto">
-                          {formatIsoToDayFirst(news.publishedDate)} · {news.authorName}
-                        </p>
                       </button>
                     );
                   })}
                 </div>
-              </section>
-            )}
+              )}
+            </section>
 
             {/* Compact Mobile PDPA Link */}
             <div className="md:hidden text-center text-[11px] text-slate-500">
@@ -1878,6 +1936,8 @@ export default function App() {
             isSuperAdmin={isSuperAdmin}
             currentUserProfile={currentUserProfile}
             allowedPermissions={effectiveOfficerPermissions}
+            initialTab={officerInitialTab}
+            initialTabNonce={officerTabNonce}
             onBackToHome={() => setView('overview')}
             onOpenQueueCaller={canAccessQueueCaller ? () => navigateTo('queue_caller') : undefined}
           />
