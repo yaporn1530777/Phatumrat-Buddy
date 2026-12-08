@@ -46,6 +46,8 @@ import {
   Bell,
   Newspaper,
   Pin,
+  Landmark,
+  Globe,
 } from 'lucide-react';
 import {
   auth,
@@ -92,6 +94,8 @@ import { RemindersAndAccessibility } from './components/RemindersAndAccessibilit
 import { OfficerAdminTab, OfficerConsole } from './components/OfficerConsole';
 import { QueueCallerConsole } from './components/QueueCallerConsole';
 import { DistrictNewsView } from './components/DistrictNewsView';
+import { DistrictAgenciesView } from './components/DistrictAgenciesView';
+import { EServicesCenterView } from './components/EServicesCenterView';
 import { ANNOUNCEMENT_CATEGORY_META } from './components/NewsAnnouncementsManager';
 import {
   CitizenLoginDetails,
@@ -115,6 +119,8 @@ type AppView =
   | 'assistant'
   | 'reminders'
   | 'news'
+  | 'agencies'
+  | 'eservices'
   | 'officer'
   | 'queue_caller';
 
@@ -823,7 +829,7 @@ export default function App() {
 
       if (canReadUsers) {
         const usersUnsub = onSnapshot(
-          collection(db, 'users'),
+          query(collection(db, 'users'), limit(200)),
           async (snap) => {
             const baseItems = snap.docs.map(
               (d) => ({ ...(d.data() as UserProfileRecord), uid: d.id })
@@ -1672,6 +1678,20 @@ export default function App() {
                       navigateTo('news');
                     },
                   },
+                  {
+                    id: 'app-agencies',
+                    label: t.home.apps.agencies,
+                    icon: Landmark,
+                    bgClass: 'bg-gradient-to-br from-blue-600 to-indigo-700 text-white border border-blue-700/80 shadow-sm shadow-blue-900/20',
+                    onClick: () => navigateTo('agencies'),
+                  },
+                  {
+                    id: 'app-eservices',
+                    label: t.home.apps.eservices,
+                    icon: Globe,
+                    bgClass: 'bg-gradient-to-br from-emerald-600 to-cyan-700 text-white border border-emerald-700/80 shadow-sm shadow-emerald-900/20',
+                    onClick: () => navigateTo('eservices'),
+                  },
                   ...(canAccessQueueCaller
                     ? [
                         {
@@ -1950,6 +1970,14 @@ export default function App() {
             announcements={publishedAnnouncements}
             initialArticleId={selectedNewsId}
             onClearInitialArticle={() => setSelectedNewsId(null)}
+          />
+        )}
+
+        {view === 'agencies' && <DistrictAgenciesView />}
+
+        {view === 'eservices' && (
+          <EServicesCenterView
+            onNavigateToDivision={(divId) => navigateTo('divisions', divId)}
           />
         )}
 
